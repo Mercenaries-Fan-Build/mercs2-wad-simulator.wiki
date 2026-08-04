@@ -2,7 +2,7 @@
 
 The Mercenaries 2 game exe: it boots the asset-agnostic engine from the player's real save (`.profile` → `SaveState` → world), and holds every Mercenaries-specific decision that drives it.
 
-**Kind:** binary crate (`[[bin]] mercs2_game`, `src/main.rs`). **Maturity:** mature — a real, working boot path (retail shell menu → save browser → a fully-loaded third-person world) plus a large fleet of headless dev/diagnostic subcommands, not a stub. **Key dependencies:** [mercs2_engine](mercs2_engine) (the asset-agnostic engine, driven in-process), [mercs2_formats](mercs2_formats) (`save` — the profile/`SaveState` reader), [mercs2_core](mercs2_core) (ECS components it spawns), [mercs2_bridge](mercs2_bridge) (the live-REPL protocol it serves); plus `winit`/`wgpu`/`pollster` shared with the engine.
+**Kind:** binary crate (`[[bin]] mercs2_game`, `src/main.rs`). **Maturity:** mature — a real, working boot path (retail shell menu → save browser → a fully-loaded third-person world), not a stub. (Broad WAD/asset diagnostics live in [mercs2_probe](mercs2_probe), not here.) **Key dependencies:** [mercs2_engine](mercs2_engine) (the asset-agnostic engine, driven in-process), [mercs2_formats](mercs2_formats) (`save` — the profile/`SaveState` reader), [mercs2_core](mercs2_core) (ECS components it spawns), [mercs2_bridge](mercs2_bridge) (the live-REPL protocol it serves); plus `winit`/`wgpu`/`pollster` shared with the engine.
 
 ## What it is / why it exists
 
@@ -63,32 +63,6 @@ The install flag takes the install root, its `data` folder, or `vz.wad` itself. 
 |---|---|
 | `--stream` | alternate free-fly streaming world (`mercs2_engine::game_world::run_game_world`) at the PMC spawn, with the save's overlays |
 | `--interior-orbit` | adds the debug orbit camera to the interior |
-
-### Dev / diagnostic subcommands
-
-Headless unless noted; all args are parsed in `main.rs` — the *engine* never parses args.
-
-| flag | effect |
-|---|---|
-| `--time-load` | full interior load with no window, timing each of the 14 load stages |
-| `--interior-assemble` | assemble the PMC interior from the newest save and report floor/furniture Ys (`MERCS2_FURNDBG=1` adds per-item floor Ys) |
-| `--find-mesh <name\|0xHASH>` | search every WAD in the install (vz/English/shell/Loading) for a mesh |
-| `--dump-asets` | dump every ASET row in vz.wad as `name_hash type_id primary` |
-| `--comps [block]` | COMP-type inventory of a block (default 667, the PMC interior overlay) |
-| `--interior-placements [block]` | every `ModelName` placement in a block: hash, pos, quat, yaw, offset from spawn |
-| `--hall-hunt` | scan vz.wad models for the room-sized mesh whose local bbox encloses the player-enter hardpoint (IDs the interior hall shell) |
-| `--tex-audit <0xMODEL>` | per-texture ASET rows for a model, per-block dims/body size, and whether a block carries the FULL mip0 or only the resident tail |
-| `--tex-locate <0xHASH>` | scan every block's entry table for a texture chunk (finds streaming copies that aren't ASET-indexed) |
-| `--coll-probe` | build the hall collision soup and walk the player each cardinal direction, reporting distance before sticking |
-| `--c3-flat` | scan c3 models for flat, floor-sized meshes |
-
-Probe tests that need the real install are `#[ignore]`d:
-
-```sh
-cargo test -p mercs2_game --test hardpoint_probe    -- --ignored --nocapture
-cargo test -p mercs2_game --test spawn_marker_probe -- --ignored --nocapture
-cargo test -p mercs2_game --test audio_wad_probe    -- --ignored --nocapture
-```
 
 ### Internal modules
 

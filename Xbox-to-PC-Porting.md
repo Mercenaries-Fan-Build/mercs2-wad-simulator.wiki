@@ -8,12 +8,14 @@ PowerPC target, and some payloads are not merely reordered, they are a different
 *shape*. This page is the pipeline that lifts 360 content onto the PC, plus the
 one tool that normalizes the PC executable itself.
 
-Everything here stands on [mercs2_formats](mercs2_formats), which owns the shared
-vocabulary the whole pipeline speaks — chunk tags, type hashes, schema parsing,
+The **content** pipeline stands on [mercs2_formats](mercs2_formats), which owns the shared
+vocabulary it speaks — chunk tags, type hashes, schema parsing,
 the Mercs2 CRC32, texture size math, the STFS reader, the big-endian FFCS/ASET/
 PTHS parsers, the `sges` codec, and the patch-WAD assembler. None of the format
 knowledge is re-derived by the porting tools; they sequence the primitives that
-crate already implements.
+crate already implements. (The one exception is [securom_unwrap](securom_unwrap), a
+standalone PE/executable normalizer with no dependency on `mercs2_formats` — it
+transforms the game binary, not WAD content.)
 
 ## The core problem: big-endian → little-endian
 

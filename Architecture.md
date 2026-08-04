@@ -84,12 +84,13 @@ core (and often formats). They tick over the shared `World`.
 | [mercs2_decal](mercs2_decal) | Decal table, pool, suppression | Engine-side bookkeeping is complete; the GPU draw is a render seam. |
 | [mercs2_ai](mercs2_ai) | AI mechanism (relation matrix, action table) | A deliberately narrow slice — the mechanism, not a full brain; there is no planner, by design. |
 | [mercs2_ui](mercs2_ui) | Retained HUD widget tree / scene-graph state | Owns UI state only; no GFx rasterizer, and the input-extension half is not yet present. |
-| [mercs2_net](mercs2_net) | Low-level net layer | A narrow, tested first layer; the wire bytes and category mapping are not yet recovered. |
 
 Plus [mercs2_mesh](mercs2_mesh) (UCFX container → indexed geometry, on the render
-path, re-exported as `mercs2_engine::mesh`) and [mercs2_jobs](mercs2_jobs) (the
-worker-pool / fork-join mechanism — complete and tested, but intentionally *not
-yet wired* into the engine; it is a mechanism awaiting a consumer).
+path, re-exported as `mercs2_engine::mesh`). Two more crates stand *outside* the
+engine graph — complete and tested, but not yet dependencies of the engine, so
+neither is ticked or re-exported: [mercs2_jobs](mercs2_jobs) (the worker-pool /
+fork-join mechanism, awaiting a consumer) and [mercs2_net](mercs2_net) (a narrow,
+tested first net layer; the wire bytes and category mapping are not yet recovered).
 
 ## Hosts around the engine
 
@@ -115,7 +116,7 @@ graph TD
   game[mercs2_game]
   subsys["subsystems: physics · anim · combat · vehicle ·
           audio · faction · population · player · water ·
-          destruction · decal · ai · ui · net"]
+          destruction · decal · ai · ui"]
 
   fmt --> luac
   core --> script
@@ -148,10 +149,11 @@ faked:
   passes (z-prepass, reflection/water-surface, vegetation, mirror, blob shadows,
   the canonical particle pass) are registered as no-op nodes that render nothing
   until implemented. Nothing about them is faked; they are explicit gaps.
-- **`mercs2_jobs` is a mechanism with no consumer yet** — complete, but not wired
-  into the engine tick.
-- **`mercs2_net` and `mercs2_ui`** each implement a deliberately narrow slice
-  (a first net layer; UI scene-graph state without a rasterizer).
+- **`mercs2_jobs` and `mercs2_net` are mechanisms with no consumer yet** — each is
+  complete and tested (a fork-join worker pool; a first net layer) but *not yet a
+  dependency of the engine*, so neither is ticked or re-exported.
+- **`mercs2_ui`** implements a deliberately narrow slice — UI scene-graph state
+  without a GFx rasterizer, and without the input-extension half.
 - **Vehicles** cover the ground classes; boats, helicopters and jets are routed
   but not simulated.
 - **Many numeric tunables are `CONFIRM-LIVE`** — faithful reconstructions of

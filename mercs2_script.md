@@ -105,7 +105,7 @@ cargo test -p mercs2_script --test game_hooks    # rewrites hook_coverage.json
 * **`0` GUID maps to Lua `nil`.** Bindings that return a handle push `nil` for `0`, so the game's `if not uGuid` control flow stays authentic. Watch the `Is`-prefixed liars this documents: `Object.IsPlayerControlled` returns the *controlling player's GUID* (0 = none), not a bool — 74 call sites feed it straight into `Player.SetInputEnabled`.
 * **Some installed global names are best-effort labels** pending a confirm-live read of the `luaL_register` registrar (`ObjectFilter`, `Report`, `Timer`, `Lti`, `Fade`, `Bloom`, `CameraFx`) — see `DEFERRED.md`. The `NAMESPACE` keys and `TABLE_VA`s are exact regardless.
 * **`Debug.Printf` is a deliberate divergence.** Retail routes it to the `0x006D5640` return-0 stub, but the `[lua]` log stream is load-bearing during bring-up, so it gets a real body. The other five `Debug.*` are faithful no-ops.
-* **Scaleform/GFx ActionScript-2 tables are out of scope.** The ~18 GFx method tables in the live trace belong to a separate VM the game Lua does not call directly; the harness scopes to the 35 engine namespaces the game Lua binds against.
+* **Scaleform/GFx ActionScript-2 tables are out of scope.** The ~18 GFx method tables in the live trace belong to a separate VM the game Lua does not call directly; the harness scopes to the 37 engine namespaces the game Lua binds against.
 
 ## See also
 

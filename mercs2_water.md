@@ -27,7 +27,7 @@ What is **not** real code but documented placeholders (the field *sets* are fait
 - `Buoyancy` / `WaterDragTunables` numeric defaults are neutral (zero drag, normal gravity) — authored values are stripped on the PC build (vehicle-map §5 open item).
 - Wave amp/freq/speed are `CONFIRM-LIVE:` — the authored values sit behind `WSWater::GetHeight`'s VMX128 SIMD body that did not decode; only the 2-summed-sinusoid *shape* is recovered.
 - `AiWaterZoneEnum` member names are not itemised in the code map, so the zone value is carried raw.
-- Watermap Layers 2–3 and a 33,290-byte footer are left unread (format doc marks them unconfirmed); the centred grid origin is a hypothesis exposed as public `origin_x`/`origin_z` so an exe-confirmed value can override it.
+- Watermap Layers 2–4 are left unread — including Layer 4, the u16 129×129 coarse-height grid (33,282 bytes = 129² × 2); the centred grid origin is a hypothesis exposed as public `origin_x`/`origin_z` so an exe-confirmed value can override it.
 
 ## Traps
 

@@ -13,7 +13,7 @@ The game does not run stock Lua 5.1. Its VM was built with `LUA_NUMBER float` �
 │           │  │  │  │  │  │  │  └─ integral flag  (0 = floating point)
 │           │  │  │  │  │  └──────── sizeof(lua_Number) = 4   ← float, not double
 │           │  │  │  │  └─────────── sizeof(Instruction) = 4
-│           │  │  │  └────────────── sizeof(size_t)      = 4   ← forced, see build.rs
+│           │  │  │  └────────────── sizeof(size_t)      = 4   ← forced by the vendored lundump.c
 │           │  │  └───────────────── sizeof(int)         = 4
 │           │  └──────────────────── little-endian
 │           └─────────────────────── version 5.1, format 0

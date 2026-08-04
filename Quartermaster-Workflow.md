@@ -151,7 +151,7 @@ When two script-touching Shipments are both installed, the deploy step:
 2. runs **`qm link` across the whole installed set** — so the two Shipments' Lua *reconciles* instead
    of one clobbering the other,
 
-collapsing the result into a single link WAD mounted last (`vz-patch.wad`). That last-mounted WAD
+collapsing the result into a single link WAD mounted last (`zz-quartermaster-link.wad`, the name chosen so it sorts and reads as last). That last-mounted WAD
 wins outright and gets the same self-check as any other output. This is the mechanism that lets two
 mods that each patch `wifpmcinterior` — two custom outfits, say — both take effect from one install,
 where naive last-mounted-wins would have silently dropped one entirely.

@@ -2,7 +2,7 @@
 
 Headless WAD diagnostic and export tool — it interrogates the retail `vz.wad` and prints or emits what is actually on disk, and never opens a window.
 
-**Kind:** binary-only crate (one multiplexed CLI plus ~34 single-purpose dev bins). **Maturity:** mature — a large, actively-used investigation toolkit with real, cross-referenced diagnostics, not stubs. **Depends on:** [mercs2_engine](mercs2_engine) (the diagnostics themselves live in `mercs2_engine::diag`, plus `wad`/`mesh`/`worldutil`), [mercs2_formats](mercs2_formats) (`orchestrator`, `placement`, `save`, `hash`, `ucfx`), [mercs2_core](mercs2_core) (the streaming fold used by `overlays`), plus `png` and `serde_json`.
+**Kind:** binary-only crate (one multiplexed CLI plus dozens of single-purpose dev bins). **Maturity:** mature — a large, actively-used investigation toolkit with real, cross-referenced diagnostics, not stubs. **Depends on:** [mercs2_engine](mercs2_engine) (the diagnostics themselves live in `mercs2_engine::diag`, plus `wad`/`mesh`/`worldutil`), [mercs2_formats](mercs2_formats) (`orchestrator`, `placement`, `save`, `hash`, `ucfx`), [mercs2_core](mercs2_core) (the streaming fold used by `overlays`), plus `png` and `serde_json`.
 
 ## What it is / why it exists
 
@@ -13,7 +13,7 @@ The guiding principle is stated in the README: **`vz.wad` is the oracle.** Nothi
 Two kinds of executable ship from the crate:
 
 1. **`mercs2_probe` itself** (`src/main.rs`) — one subcommand per diagnostic. Most delegate straight to a `mercs2_engine::diag::*` entry point; a handful (`extract`, `dump-block`, `find-placement`, `hier`, `bone-census`, `overlays`, `save-dump`) are implemented in `main.rs`.
-2. **~34 dev bins** under `src/bin/` — each a standalone investigation of one question, run with `cargo run -p mercs2_probe --bin <name>`.
+2. **Dozens of dev bins** under `src/bin/` — each a standalone investigation of one question, run with `cargo run -p mercs2_probe --bin <name>`.
 
 ## Where it fits
 

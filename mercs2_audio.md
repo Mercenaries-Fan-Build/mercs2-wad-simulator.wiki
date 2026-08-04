@@ -24,7 +24,7 @@ Implemented and real across all modules; the whole crate renders **headless** (n
 
 No `todo!()`/`unimplemented!()` in the hot path. The 9 retail `return 0` stubs (`SetSourceEnterMusic`, `AddFadeCategory`, …) stay as faithful no-ops. Parity gaps deliberately deferred (all tagged `[faithful-blocker: no]` in `DEFERRED.md`): EAX 2–5 reverb has no portable analog (`Sound.SetReverb*` is stored, not rendered); `.pws` stream voices record intent only; per-region music machines (one `MusicStateMachine` = one region); and surround channel-gain matrices (pan law is stereo).
 
-End-to-end verification lives in `mercs2_game/tests/audio_wad_probe.rs`: 226/853 resident cues in `vz.wad` decode to PCM with RMS > 0. In-crate tests cover the full cue → audible PCM path, voice steal, the crossfade, and distance attenuation.
+End-to-end verification lives in `mercs2_probe/tests/audio_wad_probe.rs` (an `#[ignore]`d probe run: `cargo test -p mercs2_probe --test audio_wad_probe -- --ignored`): 226/853 resident cues in `vz.wad` decode to PCM with RMS > 0. In-crate tests cover the full cue → audible PCM path, voice steal, the crossfade, and distance attenuation.
 
 ## Seams
 

@@ -22,7 +22,7 @@ All five modules are real code with unit tests; there are no `todo!()`/`unimplem
 - `message` — `NetMessage` / `NetArg` / `WireError`. The recovered record: 32-bit name-hash, a category nibble, and ≤ 7 typed args (`Str`/`Int`/`Float`/`Handle`). `marshal`/`unmarshal` round-trip every field, including bit-exact floats. `MAX_ARGS` (7), `FRAME_SLOT_CAP` (`0x801`).
 - `session` — `Session` / `Role` / `MAX_PLAYERS` (2) and `should_replicate`, the host gate. Slot table refuses a third peer and a duplicate join.
 - `replicate` — `route` / `deliver` / `Dispatch` / `frame_has_room`: the local-post-always, wire-marshal-if-hosting branch, plus the byte-recovered frame-capacity check.
-- `category` — `NetCategory` (primary + 8 `NetSubCat*`) / `NetChannel` (`NetCommand`/`NetNotify`) and the `NetCategoryInfo` registrar constants (`CATEGORY_POOL_SIZE` `0x100`, `CATEGORY_HASH_SEED` `0x9e3779b9`).
+- `category` — `NetCategory` (primary + 7 `NetSubCat*`, 8 total; `NetCategory::ALL: [NetCategory; 8]`) / `NetChannel` (`NetCommand`/`NetNotify`) and the `NetCategoryInfo` registrar constants (`CATEGORY_POOL_SIZE` `0x100`, `CATEGORY_HASH_SEED` `0x9e3779b9`).
 - `module_pull` — `ModulePullState` / `pull_request` / `IMPORT_MODULE_REGISTRY_HASH` (`0x762c8f61`): the join-time sync gate.
 
 The crate root adds `NetWorld` (session + module state — the world-global net spine the `Net.*` Lua surface drives) and `Received`:
