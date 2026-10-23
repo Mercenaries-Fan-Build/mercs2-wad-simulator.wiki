@@ -21,22 +21,27 @@ There are two ways in. Pick the one that matches what you're here to do.
 
 ## For mod authors
 
-You want to add an outfit, a model, a texture, a sound, a movie, or a script
-tweak — without touching a single shipped file. Start here:
+You want to add an outfit, a model, a texture, a sound bank, a UI movie, a Lua
+module, a placement layer, an animation, a shader, a particle effect, a string
+fix, a shop item, or native code — without touching a single shipped file.
+Start here:
 
 - **[Getting-Started](Getting-Started)** — your first 15 minutes: get `qm`, clone
   the template, lint, build, and find the overlay WAD it produces.
 - **[Shipment-Authoring](Shipment-Authoring)** — the mod package format: one
   `manifest.*` plus a `src/` directory, and the rules the loader enforces.
-- **[Contribution-Kinds](Contribution-Kinds)** — every kind a Shipment can
-  declare, in full, with an example each.
+- **[Contribution-Kinds](Contribution-Kinds)** — the index of every kind a
+  Shipment can declare, grouped by layer and by goal, each linked to its
+  family page with fields and an example.
 - **[Quartermaster-Workflow](Quartermaster-Workflow)** — the `qm` CLI, the
   exit-code contract, and how a deploy composes several mods without them
   silently clobbering each other.
 
 The authoring hub is the Quartermaster ([mercs2_quartermaster](mercs2_quartermaster)) —
 a linter and builder for **Shipments**. It *owns* the mod format; the
-[Workshop GUI](mercs2_workshop) and the Modkit are both clients of it. Around it
+[Workshop GUI](mercs2_workshop) and the Modkit are both clients of it. Native
+mods share one in-process runtime, [mercs2_mod_runtime](mercs2_mod_runtime)
+(`m2-sdk.dll`). Around it
 sit the WAD-level tools you rarely call by hand but that do the real work:
 [wad_simulator](wad_simulator) (engine-accurate consumption checks),
 [wad_builder](wad_builder) (self-verifying WAD assembly),
@@ -62,8 +67,8 @@ the host binding layer). The gameplay subsystems — AI, animation, audio, comba
 physics, vehicles, population, and the rest — are separate mechanism crates the
 engine owns and re-exports.
 
-- **[Architecture](Architecture)** — the crate map, the seams between subsystems,
-  and an honest note on which areas are still minimal.
+- **[Architecture](Architecture)** — the crate map, the dependency shape, and
+  the seams between subsystems.
 
 For getting under a running or crashed game there are the diagnostics:
 [loadprobe](loadprobe) (how far a load got, from `pmc_blackbox.log`),
@@ -86,5 +91,5 @@ lifts assets off the Xbox 360 disc onto the PC:
 
 ---
 
-*Use the sidebar for the full per-crate index — 39 crates grouped by role. This
-page is a map, not the catalog.*
+*Use the sidebar for the full per-crate index, grouped by role, and for the
+contribution-kind family pages. This page is a map, not the catalog.*
