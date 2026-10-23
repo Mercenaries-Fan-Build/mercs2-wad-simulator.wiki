@@ -1,54 +1,64 @@
 # wad_builder
 
-The build side of asset injection: turn a raw or edited engine block into a valid, CSUM-correct block and patch it into a `vz-patch.wad` — with a byte-exact identity oracle proving the parse/serialize model is right *before* any edit is applied.
+The build side of asset injection: turn a raw or edited engine block into a valid, CSUM-correct block and patch it into a `vz-patch.wad`, with a byte-exact identity oracle that proves the parse/serialize model before any edit is applied.
 
-**Kind:** binary crate (three CLI binaries). **Maturity:** mature — real, load-bearing implementation; every write path self-verifies (re-parse the output, re-verify every container CSUM) before touching disk, and the model surgery commands were derived from live x32dbg sessions on real crashes. **Depends on:** [mercs2_formats](mercs2_formats) (patch-WAD I/O, sges (de)compression, CRC-32/JAMCRC, the `ScriptsBlock` container model) and `clap`.
+**Kind:** binary crate (three CLI binaries: `wad_builder`, `override_base_blocks`, `stringdb_patch`). **Depends on:** [mercs2_formats](mercs2_formats) (patch-WAD I/O, sges (de)compression, CRC-32/JAMCRC, the `scripts_block` container model and the `model_edit` model editors) and `clap`.
 
 ## What it is / why it exists
 
-Jumping off from [dlc_port](dlc_port) and the old `cube_mod`, `wad_builder` adds the *editing* those tools lack. It opens a decompressed engine block or a patch WAD, performs a surgical edit, re-serializes, and re-verifies. It started life as a Lua-script swapper inside a multi-entry `scripts_vz` block (compile from source → re-wrap BINN/UCFX → fix CSUM + `chunk_size`) and grew into model, texture, and whole-WAD surgery.
+`wad_builder` opens a decompressed engine block or a patch WAD, performs a surgical edit, re-serializes, and re-verifies. It started as a Lua-script swapper inside a multi-entry `scripts_vz` block and grew into model, texture, and whole-WAD surgery.
 
-The design principle that makes it trustworthy: **`identity-test` is the correctness oracle.** Before it edits anything, it can prove the container model reproduces a real, shipped block byte-for-byte (parse → verify every CSUM → re-serialize → assert equality). Every mutating subcommand then re-parses its own output and re-verifies all container CSUMs before the file hits disk. An edit that the model can't round-trip fails loudly instead of shipping a block that validates cleanly and is quietly wrong in someone's game.
+**`identity-test` is the correctness oracle.** It proves the container model reproduces a real, shipped block byte-for-byte (parse → verify every CSUM → re-serialize → assert equality). Every block-editing subcommand then re-parses its own output and re-verifies all container CSUMs before the file is written, and every subcommand writes a fresh `--out` rather than editing in place. An edit the model cannot round-trip fails with an error instead of producing a block that validates and is wrong.
 
 ## Where it fits
 
-This is a **For Mod Authors** tool — the low-level counterpart to [mercs2_quartermaster](mercs2_quartermaster) and [mercs2_smuggler](mercs2_smuggler). Where the quartermaster orchestrates a whole shipment, `wad_builder` is the scalpel for one block or one WAD. It sits alongside [wad_simulator](wad_simulator) (which validates a finished WAD against the engine's load invariants) and [densify](densify) (world-cell surgery).
+This is a **For Mod Authors** tool, the low-level counterpart to [mercs2_quartermaster](mercs2_quartermaster) and [mercs2_smuggler](mercs2_smuggler). Where the Quartermaster builds a whole Shipment, `wad_builder` edits one block or one WAD. It sits alongside [wad_simulator](wad_simulator) (which validates a finished WAD against the engine's load invariants) and [densify](densify) (vegetation scatter).
 
-- **Depends on** [mercs2_formats](mercs2_formats) for everything structural: `patch_wad` (read/build/merge patch WADs, `packed_field`), `sges` ((de)compression + round-trip), `crc32::crc32_mercs2` (CRC-32/JAMCRC), `hash::pandemic_hash_m2` (name→hash), and the `scripts_block` container model itself. Note that `scripts_block` **now lives in `mercs2_formats`**, not here — so library consumers (e.g. the Modkit GUI) can edit Lua without pulling in this binary crate.
-- **Feeds** the outputs consumed by [wad_simulator](wad_simulator) and loaded by the retail engine / [mercs2_poc](mercs2_poc) test harness.
+- **Depends on** [mercs2_formats](mercs2_formats) for everything structural: `patch_wad` (read/build/merge patch WADs, `packed_field`), `sges` ((de)compression), `crc32::crc32_mercs2` (CRC-32/JAMCRC), `hash::pandemic_hash_m2` (name → hash), `scripts_block` (the `ScriptsBlock` / `Entry` container model) and `model_edit::{mtrl, reskin, unwrap, vertex}` (the model editors). Both live in the library so other consumers can use them without this binary crate.
+- **Feeds** WADs that [wad_simulator](wad_simulator) validates and the retail engine loads.
 
 ## Usage
 
-Run from the `tools/wad_simulator` workspace root. The main binary is `wad_builder`; two more specialized binaries ship alongside it (see [Extra binaries](#extra-binaries)).
+Run from the `tools/wad_simulator` workspace root. `wad_builder` takes one required subcommand; on any error it prints `wad_builder: error: <message>` and exits non-zero.
 
 Commands split into three layers.
 
 ### 1. Decompressed-block edits
 
-These operate on a **decompressed** block `.bin` — use `dump-block` to get one out of a WAD and `replace-block` to put it back.
+These operate on a **decompressed** block `.bin`. Use `dump-block` to get one out of a WAD and `replace-block` to put it back.
 
 | Command | What it does |
 | --- | --- |
-| `identity-test` | The oracle: parse a block, verify every container CSUM, re-serialize and assert byte-for-byte equality, then dump one entry's container layout. |
-| `extract-lua` / `replace-lua` | Pull out / swap one script's LuaQ bytecode inside a multi-entry `scripts_vz` block (fixes BINN `body_size`, the BINN metadata `bytecode_size`, the CSUM, and the entry's `chunk_size`). |
-| `fix-model-mtrl` | Un-transpose the `[u16 flags][u16 count]` pair in MTRL material records `1..n` that `ucfx_byteswap::convert_mtrl` left swapped. |
-| `fix-model-vertices` | Un-transpose FLOAT16 vertex positions in mixed-decl STRM streams that `apply_strm_vertex_fix` skips. |
-| `unwrap-mesh` | Strip `AREA` chunks from static-`MESH` groups in a skinned model; `--drop-slots` removes the MESH slots entirely (drop GEOM count, trim `INDX`). |
-| `reskin-eyes` | Re-rig static `MESH` eye slots into `SKIN` groups: decl 24→32 (insert BLENDINDICES + BLENDWEIGHT), INFO(60 PgMesh)→INFO(56 PgSkin), drop `AREA`, retag, fix sibling spans. One `--bone` per slot, in order. |
-| `set-tex-specular` | Set the specular flag (`INFO byte[8] = 0x20`) on a texture block and recompute CSUM. |
-| `rebuild-resident-tex` | Fill a streamed texture's empty resident body by concatenating its P-tier streaming page bodies in **descending** mip order (P003, P002, P001) and truncating to the resident body size. |
-| `repoint-tex` | Rewrite MTRL texture hashes per repeatable `--remap OLD:NEW` (8-hex) pairs. |
-| `build-atlas` | Pack N decompressed single-entry texture blocks into one multi-entry atlas block (count + entry table + UCFX bodies). |
+| `identity-test --block <bin> [--inspect <script>]` | The oracle: parse a block, verify every container CSUM, re-serialize and assert byte-for-byte equality, then dump one script's container layout (default `wifpmcinterior`). Writes nothing. |
+| `extract-lua --block --script --out` | Write one script's raw LuaQ bytecode. |
+| `replace-lua --block --script --luac --out` | Swap one script's LuaQ bytecode inside a multi-entry `scripts_vz` block and re-emit the block (see the gotcha on DEPS). |
+| `fix-model-mtrl --block --out` | Un-transpose the `[u16 flags][u16 count]` pair in MTRL material records `1..n` that `ucfx_byteswap::convert_mtrl` left swapped. |
+| `fix-model-vertices --block --out` | Un-transpose FLOAT16 vertex positions in mixed-decl STRM streams that `apply_strm_vertex_fix` skips. |
+| `unwrap-mesh --block --out [--drop-slots]` | Strip `AREA` chunks from static-`MESH` groups in a skinned model; `--drop-slots` removes the MESH slots entirely (drop the GEOM count, trim `INDX`). |
+| `reskin-eyes --block --bone N [--bone N …] --out` | Re-rig static `MESH` eye slots into `SKIN` groups: decl 24→32 (insert BLENDINDICES + BLENDWEIGHT), INFO(60 PgMesh)→INFO(56 PgSkin), drop `AREA`, retag, fix sibling spans. One `--bone` per slot, in descriptor order. |
+| `set-tex-specular --block --out` | Set the specular flag (`INFO byte[8] = 0x20`) on a single-texture block and recompute the CSUM; a block that already has it is copied unchanged. |
+| `rebuild-resident-tex --block --page P003 --page P002 --page P001 --out` | Fill a streamed texture's resident body by concatenating its P-tier streaming page bodies in the order given (descending mip) and truncating to the resident body size. |
+| `repoint-tex --block --remap OLD:NEW [--remap …] --out` | Rewrite MTRL texture hashes per 8-hex `OLD:NEW` pairs (`0x` optional; a repeated OLD keeps the last pair). |
+| `build-atlas --block <bin> [--block …] --out` | Pack decompressed single-entry blocks into one multi-entry atlas block (count + entry table + UCFX bodies), entries in argument order. |
 
 ### 2. Patch-WAD edits
 
 These operate on a `vz-patch*.wad` via `mercs2_formats::patch_wad`:
 
-`list-blocks`, `dump-block` (decompress one block out), `replace-block` (sges-recompress new decompressed bytes back in), `filter-keep`, `drop-blocks`, `merge-blocks` (copy blocks from a source patch WAD into a target, preserving compressed data + ASET rows).
+| Command | What it does |
+| --- | --- |
+| `list-blocks --patch-wad` | Print every block's path, compressed size, `packed_field` and ASET rows, plus the WAD's CSUM value. |
+| `dump-block --patch-wad --path --out` | Decompress the first block whose path contains `--path`. |
+| `replace-block --patch-wad --path --data --out` | sges-compress a new decompressed block, replace the first matching block, and set `packed_field` exactly from the decompressed size. |
+| `filter-keep --patch-wad --keep S [--keep …] --out` | Rebuild keeping only blocks whose path contains a `--keep` substring. |
+| `drop-blocks --patch-wad --drop S [--drop …] --out` | Rebuild without blocks whose path contains a `--drop` substring. |
+| `merge-blocks --patch-wad <target> --from <source> --block S [--block …] --out` | Copy matching blocks from the source WAD into the target, preserving compressed data and ASET rows and replacing same-path blocks; raises an undersized `packed_field`. |
+
+`filter-keep`, `drop-blocks` and `merge-blocks` fail when nothing matches.
 
 ### 3. End-to-end
 
-`build-skin` — open a patch WAD, decompress its `scripts_vz` block, replace one script's LuaQ, re-verify CSUMs, sges-recompress (with a decompress round-trip check), rebuild the WAD, then re-read the output and assert the edit is present.
+`build-skin --patch-wad <wad> [--script <name>] --luac <luac> --out <wad>`: find the `scripts_vz` block in the WAD, decompress it, replace one script's LuaQ (default `wifpmcinterior`), re-verify CSUMs, sges-recompress with a decompress round-trip check, rebuild the WAD, then re-read the output and assert the edit is present. It keeps `packed_field`, so an edit that grows the decompressed block across a 32 KB page boundary goes through `dump-block` / `replace-lua` / `replace-block` instead.
 
 ### Examples
 
@@ -79,26 +89,29 @@ cargo run -p wad_builder --release -- merge-blocks --patch-wad output/data/vz-pa
 
 ## Key concepts / gotchas
 
-These are engine traps the tool exists to navigate — do not work around them, honor them.
-
-- **`packed_field` sizes the engine's decompression buffer.** The INDX page count (`packed_field`) tells the engine to allocate `page_count << 15` (32 KB pages; engine `FUN_00875b00`) as the decompression destination. `replace-block` and `merge-blocks` recompute it *exactly* from the decompressed size. A stale/undersized value when the new data is larger makes the decompressor overrun the dest buffer into adjacent heap — observed as the `0x6B6FDA` render-singleton vtable crash. Too-large is harmless but leaves INDX inconsistent with the body (the wad_simulator P2-8 flag), so the tool sets it exactly.
-- **Every UCFX container ends with an 8-byte `CSUM` trailer** = `"CSUM"` + CRC-32/JAMCRC (`mercs2_formats::crc32::crc32_mercs2`) over `[UCFX .. pre-CSUM]`. Names are matched by `pandemic_hash_m2`. Layout provenance: `docs/modding_deep_dive.md` §4.6 / §5.2 / §5.3.
-- **Block subcommands take a *decompressed* block.** They will not open a WAD directly. Go through `dump-block` / `replace-block`.
-- **Path matching is a case-insensitive *substring* match** on the block's path string (`--path`, `--keep`, `--drop`, `--block`), not an exact name — a too-broad substring can match more blocks than you meant.
-- **`replace-lua` refuses non-LuaQ bytecode:** the `--luac` must start with the `\x1bLua` signature. If the new bytecode is byte-identical to the old, it additionally asserts the rebuilt block reproduces the input exactly (an identity guard on the edit path).
-- **`rebuild-resident-tex` needs `--page` in *descending* mip order** (P003 first) and errors out if the concatenated page bodies are smaller than the resident body — that means a missing tier, not something to pad around.
-- **`unwrap-mesh` without `--drop-slots` is a primitive, not a fix.** It only strips `AREA`; the source records that this is *insufficient on its own* — the MESH wrapper still hides the subtree from the skinned-mesh walker. `reskin-eyes` is the actual fix, and it keeps all slots.
-- **Why `fix-model-mtrl` lives here and not in the shared converter:** the converter-side full-array fix in [ucfx_byteswap](ucfx_byteswap) changed world-load behaviour and is parked. On-demand assets (skins applied via `SetOutfit`) have no world-load, so the post-convert correction is safe *here* but not there.
+- **`packed_field` sizes the engine's decompression buffer.** The INDX page count (`packed_field`) tells the engine to allocate `page_count << 15` (32 KB pages; engine `FUN_00875b00`) as the decompression destination. An undersized value when the new data is larger makes the decompressor overrun the destination into adjacent heap (observed as the `0x6B6FDA` render-singleton vtable crash). `replace-block` sets it exactly from the decompressed size; `merge-blocks` raises it when the source WAD carried an undersized value and never lowers it; `filter-keep` and `drop-blocks` copy surviving blocks verbatim.
+- **Every UCFX container ends with an 8-byte `CSUM` trailer** = `"CSUM"` + CRC-32/JAMCRC (`crc32_mercs2`) over `[UCFX .. pre-CSUM]`. Script and model entries are found by `pandemic_hash_m2(name)`.
+- **Block subcommands take a decompressed block.** They do not open a WAD. Go through `dump-block` / `replace-block`.
+- **Path matching is a case-insensitive substring match** on the block's path (`--path`, `--keep`, `--drop`, and `--block` in `merge-blocks`), not an exact name. `--path` acts on the first match; `--keep`, `--drop` and `--block` act on every match, so a broad substring sweeps in neighbours.
+- **`replace-lua` rebuilds the script container from the new bytecode.** The `--luac` must start with the `\x1bLua` signature. The container's INFO and DEPS chunks are derived from the new LuaQ the way the retail compiler derived them, and the replace fails when the new bytecode no longer imports every module the retail DEPS listed. When the new bytecode is byte-identical to the old, `replace-lua` additionally asserts the rebuilt block reproduces the input exactly.
+- **Model editors skip entries they cannot apply to.** `fix-model-mtrl`, `fix-model-vertices`, `unwrap-mesh`, `reskin-eyes` and `repoint-tex` walk every container entry; an entry the edit does not apply to (no MTRL, too few `--bone`s, and so on) is reported per entry and left unchanged, and the run still writes `--out`. Read the per-entry lines and the final count.
+- **`rebuild-resident-tex` needs `--page` in descending mip order** (P003 first) and errors when the concatenated page bodies are smaller than the resident body: that means a missing tier.
+- **`set-tex-specular` and `rebuild-resident-tex` read one UCFX at offset 20.** They expect a single-entry texture block; a multi-entry block would be misread.
+- **`unwrap-mesh` without `--drop-slots` only strips `AREA`.** The MESH wrapper still hides the subtree from the skinned-mesh walker; `reskin-eyes` is the edit that keeps all slots loadable.
+- **Why `fix-model-mtrl` is a post-convert edit.** The engine writes `count` 12-byte `{hash, 0xF011157A, 0}` records into a fixed 10-slot array, so a transposed count overruns it and faults in `Mtrl_Parse`. The converter-side full-array fix in [ucfx_byteswap](ucfx_byteswap) changed world-load behaviour; on-demand assets (skins applied via `SetOutfit`) have no world-load, so the correction is applied here, after conversion.
 
 ### Where the model surgery comes from
 
-The mesh/skin commands are not guesses — they were derived from a live x32dbg session (2026-06-29) on Sarah's model. Static `MESH` eye slots inside a skinned character are stepped over by the skinned-mesh consumer `MeshSkin_ConsumeChunk` (`FUN_004796f0`), so their vertex buffer is built zero-size, D3D `CreateVertexBuffer` returns null, and the game dies at `0x0085C8D0`. The working all-skinned `pmc_hum_obama` model supplied the INFO(56) PgSkin byte template (`OBAMA_EYE_INFO56`; shaders `PgSkinNoTangentVP` `0x4e8f3ae1` / `PgSkinShadowVP` `0x0f8fae93`). Likewise `fix-model-mtrl` exists because the engine writes `count` 12-byte records into a *fixed 10-slot* array — a transposed count overruns it and faults in `Mtrl_Parse`.
+The mesh/skin commands come from a live x32dbg session on Sarah's model. Static `MESH` eye slots inside a skinned character are stepped over by the skinned-mesh consumer `MeshSkin_ConsumeChunk` (`FUN_004796f0`), so their vertex buffer is built zero-size, D3D `CreateVertexBuffer` returns null, and the game dies at `0x0085C8D0`. The all-skinned `pmc_hum_obama` model supplied the INFO(56) PgSkin byte template (`OBAMA_EYE_INFO56` in `main.rs`; shaders `PgSkinNoTangentVP` `0x4e8f3ae1` / `PgSkinShadowVP` `0x0f8fae93`).
 
 ## Extra binaries
 
-Two additional binaries build patch WADs for cases `replace-block` cannot cover:
+Two more binaries build patch WADs for cases `replace-block` cannot cover. Both take hand-parsed arguments (there is no `--help`; an unknown argument is an error).
 
-- **`override_base_blocks`** — build a patch WAD that overrides **resident base-game** blocks. This matters because the shipped `vz-patch.wad` carries only `dlc01` blocks, and hosting an injected character there is *wrong*: a DLC costume is not resident, so selecting it takes the on-demand load path and wedges on the unreleased `STATE_WAITFORGAME` refcount (a hang, or the `0x0052A10E` AV when an injected model sits resident-but-inactive). Base costumes work precisely *because* they are already resident, so an injected character must replace a resident base block — meaning a patch WAD whose block paths match `vz.wad`'s own, relying on last-wins WAD-overlay resolution to shadow the base block in place. `--replace name_or_0xHASH=block.bin` swaps a block; `--add-layer H` appends a new layer ASET row (type 9) so a freshly appended sub-block's name becomes resolvable to the asset system.
+- **`override_base_blocks`** builds a patch WAD that overrides **resident base-game** blocks. `replace-block` edits blocks already in a patch WAD, and hosting an injected character in a non-resident block takes the on-demand load path, which wedges on the `STATE_WAITFORGAME` refcount (a hang, or the `0x0052A10E` AV when an injected model sits resident-but-inactive). Base costumes work because they are already resident, so an injected character replaces a resident base block: a patch WAD whose block paths match `vz.wad`'s own, relying on last-wins WAD overlay to shadow the base block in place. Every ASET row pointing at the replaced block is carried over, and the page count is recomputed.
+
+  - `--base-wad <vz.wad>` and `--out <patch.wad>` are required, plus at least one `--replace <name_or_0xHASH>=<block.bin>`; the name must have a primary ASET row in the base WAD.
+  - `--add-layer <name_or_0xHASH>` (after a `--replace`) appends a new layer ASET row (type 9, primary, single-block) to that block, so a freshly appended layer sub-block's name becomes resolvable. It refuses a hash the block already advertises.
 
   ```sh
   cargo run -p wad_builder --release --bin override_base_blocks -- \
@@ -106,7 +119,12 @@ Two additional binaries build patch WADs for cases `replace-block` cannot cover:
       --replace pmc_hum_sarah=sarah_injected.bin
   ```
 
-- **`stringdb_patch`** — the text-delivery path for the unofficial fix pack. It lifts a `stringdb` block out of a base WAD, rewrites individual strings, re-stamps the container CSUM, and emits a single-block patch WAD. The output **name matters**: WAD overlay is last-mounted-wins, and `shell.wad` and `vz.wad` share the single `<level>.wad` mount slot while shipping a byte-identical `English` stringdb — so patching one fixes only half the game. `English-patch.wad` mounts last in *every* session, so it can override both. By default only **equal-length** rewrites are accepted (keeps the layout byte-identical); `--allow-resize` re-lays-out the container and is gated on `--selftest-resize`, which re-lays-out the shipped container substituting nothing and demands a byte-exact result — so any layout logic the tool fails to model surfaces as a diff rather than a quietly-wrong container.
+- **`stringdb_patch`** is the text-delivery path for the unofficial fix pack. It lifts a `stringdb` block out of a WAD, rewrites individual strings, re-stamps the container CSUM, validates the container, and emits a single-block patch WAD. The output **name matters**: WAD overlay is last-mounted-wins, and `shell.wad` and `vz.wad` share the single `<level>.wad` mount slot while shipping a byte-identical `English` stringdb, so patching one fixes only half the game. `English-patch.wad` mounts last in every session, so it overrides both.
+
+  - `--source-wad` and `--out` are required; `--asset` names the stringdb (default `English`).
+  - `--set-text "Old exact text=New text"` and `--set 0xHASH=New text` (both repeatable) rewrite by exact text or by key hash. A rewrite that matches nothing is an error.
+  - By default only edits that keep the KEYS/STRS chunk sizes are accepted, which keeps the layout byte-identical; `--allow-resize` re-lays-out the container and updates the entry table's `chunk_size`.
+  - `--selftest-resize` re-lays-out the shipped container substituting nothing and requires a byte-identical result; run it before relying on `--allow-resize`. `--dump-layout` prints the container's chunks. Both exit without writing.
 
   ```sh
   cargo run -p wad_builder --release --bin stringdb_patch -- \
@@ -114,22 +132,12 @@ Two additional binaries build patch WADs for cases `replace-block` cannot cover:
       --set-text "Old exact text=New text"
   ```
 
-## Internal module map
-
-Binary crate — no public library API (the reusable container model was promoted to [mercs2_formats](mercs2_formats)). Internal modules:
-
-- `mercs2_formats::scripts_block` — the `ScriptsBlock` / `Entry` container model: `parse`, `serialize`, `verify_csums`, `find_by_name` (by `pandemic_hash_m2`), `extract_lua`, `replace_lua`, and `parse_container` for one entry's UCFX/BINN/LuaQ/CSUM layout. The parse/re-emit spine every edit reuses.
-- `model_mtrl` — MTRL material-array walker: `fix_container_mtrl` (count transposition), `repoint_container_textures` (hash remap).
-- `model_vertex` — `fix_container_vertices`: un-transpose FLOAT16 STRM vertex positions.
-- `model_unwrap` — `unwrap_container_mesh` (strip `AREA`) and `drop_container_mesh_slots` (remove the whole static-MESH slot, fix GEOM count + `INDX`).
-- `model_reskin` — `reskin_container_eyes`: static `MESH` → skinned `SKIN` group conversion.
-
 ## See also
 
-- [mercs2_quartermaster](mercs2_quartermaster) — orchestrates a full shipment; the layer above this
-- [wad_simulator](wad_simulator) — validates a finished WAD against the engine's load invariants
-- [mercs2_smuggler](mercs2_smuggler), [densify](densify), [mercs2_poc](mercs2_poc) — sibling mod-author tools
-- [mercs2_formats](mercs2_formats) — the container/WAD/hash/CSUM/sges library this is built on
-- [ucfx_byteswap](ucfx_byteswap) — the Xbox→PC converter whose parked MTRL fix `fix-model-mtrl` compensates for
-- [dlc_port](dlc_port) — the extraction/port tool this crate jumped off from
+- [mercs2_quartermaster](mercs2_quartermaster): builds a full Shipment; the layer above this
+- [wad_simulator](wad_simulator): validates a finished WAD against the engine's load invariants
+- [mercs2_smuggler](mercs2_smuggler), [densify](densify), [mercs2_poc](mercs2_poc): sibling mod-author tools
+- [mercs2_formats](mercs2_formats): the container/WAD/hash/CSUM/sges library and model editors this is built on
+- [ucfx_byteswap](ucfx_byteswap): the Xbox→PC converter whose MTRL output `fix-model-mtrl` corrects
+- [dlc_port](dlc_port): the extraction/port tool
 - [Shipment-Authoring](Shipment-Authoring), [Quartermaster-Workflow](Quartermaster-Workflow)
