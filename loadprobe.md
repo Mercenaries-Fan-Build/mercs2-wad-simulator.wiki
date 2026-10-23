@@ -1,18 +1,18 @@
 # loadprobe
 
-World-load progress and forensic analyzer for Mercenaries 2's `pmc_blackbox.log` — it scores how far a run's world-load actually got and classifies how it ended.
+World-load progress and forensic analyzer for Mercenaries 2's `pmc_blackbox.log` — it scores how far a run's world-load got and classifies how it ended.
 
-**Kind:** library **and** binary (`loadprobe`). **Maturity:** mature — six real modules, an accreted crash-EIP table drawn from this project's reverse-engineering, and integration tests that lock four real captures. **Key deps:** `clap` (derive CLI), `serde`/`serde_json` (the `Report` JSON form), `colored` (the text dump); SHA-256 is hand-rolled in-crate with no dependency.
+**Kind:** library **and** binary (`loadprobe`). **Key deps:** `clap` (derive CLI), `serde`/`serde_json` (the `Report` JSON form), `colored` (the text dump); SHA-256 is hand-rolled in-crate with no dependency.
 
 ## What it is / why it exists
 
 Point `loadprobe` at a `pmc_blackbox.log` and it answers two questions objectively: *how far did the world-load get*, and *how did the run end* — then dumps the forensics behind that answer.
 
-It exists because a raw `pmc_blackbox.log` is thousands of lines of interleaved `[lua]`/`[pool]`/`[world]` noise, and eyeballing it gives the wrong answer. The classifier deliberately disagrees with a naive read: the trailing `0x00874E7D` fault that ends many logs is a texture-streaming worker faulting on process teardown — a hard-close artifact, **not** a load bug — so it never becomes a CRASH headline. Encoding that knowledge (and the rest of this project's crash findings) in one tool means every log gets read the same, correct way.
+A raw `pmc_blackbox.log` is thousands of lines of interleaved `[lua]`/`[pool]`/`[world]` noise, and eyeballing it gives the wrong answer. The classifier deliberately disagrees with a naive read: the trailing `0x00874E7D` fault that ends many logs is a texture-streaming worker faulting on process teardown — a hard-close artifact, **not** a load bug — so it never becomes a CRASH headline. Encoding that knowledge (and the rest of this project's crash findings) in one tool means every log gets read the same way.
 
 Two moving parts:
 
-* **A milestone ladder** — 21 ordered phases, `0 Process init` → `20 World fully loaded (GlobalExit)`, each matched by substrings in the log's message text. The ladder order is the observed chronology of a real deep load (GlobalEnter's entity-construction burst fires before mission-flow and the WAITFORSTREAMING cycles, which precede the portal enables and GlobalExit). The furthest phase reached becomes a `LOADED N%` headline.
+* **A milestone ladder** — 21 ordered phases, `0 Process init` → `20 World fully loaded (GlobalExit)`, each matched by substrings in the log's message text. The ladder order is the observed chronology of a real deep load (GlobalEnter's entity-construction burst fires before mission-flow and the WAITFORSTREAMING cycles, which precede the portal enables and GlobalExit). The furthest phase reached becomes a `LOADED N%` headline. The table carries its own version, `LADDER_VERSION` (`2`), bumped only when the ladder changes; a unit test pins the table to it.
 * **An end-state verdict** — exactly one of four, which is also the process exit code so scripts can branch on it:
 
   | verdict | exit | meaning |
@@ -22,22 +22,24 @@ Two moving parts:
   | `Hang` | `11` | progress stopped and the tail is pool-dominated |
   | `Truncated` | `12` | log ends mid-load with no crash and no hang |
 
-  (`2` is reserved for could-not-read-the-log / JSON errors.)
+  (`2` is reserved for no-log-found / could-not-read-the-log / JSON errors.)
 
 Beyond the verdict it dumps the phase timeline with inter-phase deltas, WAITFORSTREAMING enter/exit cycles and max refcount, progression (Staging Act / `CreatePlayerCharacter` / portal enables / faction job+contract module imports), texture-component pool health from `[cc]`/`[pool]` (distinct hashes vs pool cap, insert callers, GARBAGE keys, free min/final, BURST/REFILL), `[mtrl] OVERCOUNT` lines, `[stall]` dumps, high-signal Lua markers, the largest inter-line time gaps, and the end-of-log tail (with steady `[pool] free=` polls collapsed).
 
 It also **binds a run to its bytes**: it SHA-256s the log it read and parses pmc_bb's `[blackbox] BUILD <kind>=<name> sha256|qsha256=<hex> size=<n>` lines into a BUILD/RUN IDENTITY block (exe / asi / pmc_bb.dll / WAD). `qsha256` is the head+tail+size quick hash used for files over 1 GiB. No BUILD lines ⇒ it warns the run is not self-attributing.
 
-Finally it refuses to silently pass unknown content: a source tag not in `phases::KNOWN_SOURCES` is surfaced as `UNKNOWN SOURCE`, a faulting EIP not in `phases::KNOWN_EIPS` is loudly called out as `UNRECOGNIZED` (a candidate new crash site), and lines that don't match `[ts] [source] msg` are counted as unparsed raw continuations.
+It refuses to silently pass unknown content: a source tag not in `phases::KNOWN_SOURCES` is surfaced as `UNKNOWN SOURCE`, a faulting EIP not in `phases::KNOWN_EIPS` is called out as `UNRECOGNIZED` (a candidate new crash site), and lines that don't match `[ts] [source] msg` are counted as unparsed raw continuations.
 
 ## Where it fits
 
 loadprobe sits in **Diagnostics & Analysis**. It is the read-side counterpart to the black-box instrumentation: it consumes the log written by `tools/pmc_blackbox` (`[HH:MM:SS.mmm] [source] message`; the Lua hook adds a trailing `  @script:line`; `[world]` echoes are prefixed `>>> `; the crash handler writes each frame as `module.dll+0xOFFSET`).
 
-* **Depends on:** nothing in the workspace at build time — it is deliberately standalone. Notably it *reimplements* the install-resolution logic instead of pulling in [mercs2_formats](mercs2_formats): `default_log()` probes `MERCS2_GAME_DIR` / `VZ_WAD` to find `<install>/pmc_blackbox.log`, mirroring `mercs2_formats::game_paths::GAME_DIR_VARS` by hand rather than taking the dependency ("the tail wagging the dog" for three lines of path probing).
-* **Depended on by:** the modkit, which links the library and consumes `parse`, `report`, and `sha256` to score `pmc_blackbox.log` in its UI and to hash deployed artifacts. Symbolization also reads the curated exe map maintained alongside the crash work that feeds [mercs2_probe](mercs2_probe) and [mercs2_reassemble](mercs2_reassemble).
+* **Depends on:** nothing in the workspace — it is deliberately standalone. It *reproduces* the install-resolution env vars instead of pulling in [mercs2_formats](mercs2_formats): `default_log()` probes `MERCS2_GAME_DIR` then `VZ_WAD` to find `<install>/pmc_blackbox.log`, mirroring `mercs2_formats::game_paths::GAME_DIR_VARS` by hand.
+* **Depended on by:**
+  * [mercs2_formats](mercs2_formats) — its `load_ladder` module exposes `phases::LADDER` to `m2-sdk.dll`'s load triggers (and writes the C header `m2/load_ladder.gen.h`), so the DLL and loadprobe agree on every phase index. See [mercs2_mod_runtime](mercs2_mod_runtime).
+  * the modkit, which links the library and uses `parse`, `report`, and `sha256` to score `pmc_blackbox.log` in its UI and to hash deployed artifacts.
 
-The dual target is load-bearing history: v1.0 exposed a library, v2.0 shipped bin-only and silently broke every downstream consumer (a bin-only crate cannot be linked — `use loadprobe::{parse, report, sha256};` fails even though the version resolves and downloads fine). v2.1 restored `lib.rs` as a thin re-export (`pub mod parse/phases/report/sha256/symbolize`) while the binary keeps its own private `mod` declarations, so the binary's behaviour is unchanged.
+The dual target matters: a bin-only crate cannot be linked (`use loadprobe::{parse, report, sha256};` fails even though the version resolves and downloads fine). `lib.rs` is a thin re-export (`pub mod parse/phases/report/sha256/symbolize` plus `pub use phases::LADDER_VERSION`) while the binary keeps its own private `mod` declarations.
 
 ## Usage
 
@@ -47,20 +49,20 @@ The dual target is load-bearing history: v1.0 exposed a library, v2.0 shipped bi
 loadprobe [OPTIONS] [LOG]
 ```
 
-`[LOG]` defaults to the deployed game's `pmc_blackbox.log`, resolved from `MERCS2_GAME_DIR` / `VZ_WAD`; if neither is set and no path is given, it errors with exit `2`.
+`[LOG]` defaults to the deployed game's `pmc_blackbox.log`, resolved from `MERCS2_GAME_DIR` / `VZ_WAD` (each may name the install root, its `data` folder, or a file inside `data`); if none resolves and no path is given, it errors with exit `2`.
 
 ```bash
 # analyze the deployed game's log (path resolved from the install env vars)
 cargo run -p loadprobe
 
 # a specific capture, machine-readable
-cargo run -p loadprobe -- --json --no-color storage/pmc_blackbox-vanilla-boot-into-game.log
+cargo run -p loadprobe -- --json --no-color crates/loadprobe/tests/fixtures/pmc_blackbox-second-baseline.log
 
 # print the milestone ladder and exit
 cargo run -p loadprobe -- --milestones
 
 # name the frames in the [crash] block
-cargo run -p loadprobe -- --symbolize "C:/.../Mercenaries 2 World in Flames/pmc_blackbox.log"
+cargo run -p loadprobe -- --symbolize --exe-symbols annotations.json "/path/to/Mercenaries 2 World in Flames/pmc_blackbox.log"
 
 # branch on the verdict in a script (0 reached-world, 10 crash, 11 hang, 12 truncated)
 loadprobe --no-color mylog.log; echo "verdict exit = $?"
@@ -71,16 +73,18 @@ Flags (all optional):
 | flag | default | meaning |
 |---|---|---|
 | `[LOG]` (positional) | resolved from `MERCS2_GAME_DIR`/`VZ_WAD` | log file to analyze |
-| `--routine` | `lua,pool` | comma-separated sources treated as routine (suppressed from the flagged-source dump) |
-| `--hang-secs` | `10` | seconds of no progress before classifying a HANG |
+| `--routine` | `lua,pool` | comma-separated sources treated as routine (suppressed from the line dump) |
+| `--hang-secs` | `10` | steady-pool seconds with no progress before classifying a HANG |
 | `--top-gaps` | `5` | how many largest inter-line time gaps to report |
 | `--signals` | `###!,###,!!!,##@,@@@,***,=-=` | high-signal Lua message prefixes |
 | `--json` | off | emit the whole `Report` as JSON instead of the text dump |
 | `--no-color` | off | disable ANSI colors |
-| `--milestones` | off | print the milestone ladder and exit |
-| `--symbolize` / `-S` | off | resolve `module+0xOFFSET` in the `[crash]` block |
+| `--milestones` | off | print the milestone ladder (phase / name / match substrings) and exit |
+| `--symbolize` / `-S` | off | resolve `module+0xOFFSET` in the `[crash]` block to `function+0xN` |
 | `--exe-symbols` | `$MERCS2_EXE_SYMBOLS` | curated exe VA→name map for `--symbolize` |
 | `--module-dir` | — | extra dir to search for `.asi`/`.dll` (repeatable); the log's dir and its `scripts/` are always searched |
+
+A full flag-combination and failure reference is `docs/cli/loadprobe.md` in the code repo.
 
 ### As a library
 
@@ -115,26 +119,33 @@ Key public surface:
 
 * `parse::LogLine` + `parse::parse_log(&str) -> Vec<LogLine>` — the line parser (timestamp with midnight-wrap correction, source tag, message, Lua `@script:line`, `>>> ` world echo, file line number). `LogLine::signal_prefix` matches a line against high-signal prefixes.
 * `report::analyze(...) -> report::Report` — the analysis. `Report` (all `Serialize`) carries `verdict`, `log_sha256`, the `build: Vec<BuildArtifact>` identity block, `PhaseHit`s, `StreamSummary`, `PoolHealth`, `CrashInfo`, `SourceGroup`s, `SignalMarker`s and `Gap`s. `report::print_text(&Report)` renders the colored dump.
-* `phases::LADDER` / `REACHED_WORLD_IDX` / `ENTERED_WORLD_IDX`, `phases::KNOWN_SOURCES` + `is_known_source`, `phases::KNOWN_EIPS` + `eip_label` / `is_teardown_eip`, `phases::is_job_module` — the static vocabulary everything classifies against.
+* `report::CrashInfo` — `eip`, `eip_label`, `code`, `av` (e.g. `READ target=F011157A`), the typed `module` (faulting module basename) and `offset` (offset *within* that module), the raw `block` lines, `terminal`, and `since_world_load_ms`.
+* `phases::LADDER` / `LADDER_VERSION` / `REACHED_WORLD_IDX` (20) / `ENTERED_WORLD_IDX` (11), `phases::KNOWN_SOURCES` + `is_known_source`, `phases::KNOWN_EIPS` + `eip_label` / `is_teardown_eip`, `phases::is_job_module` — the static vocabulary everything classifies against. `LADDER_VERSION` is also re-exported at the crate root.
 * `sha256::sha256_hex(&[u8]) -> String` — dependency-free FIPS 180-4 SHA-256.
 * `symbolize::Symbolizer` (`new`, `has_any_source`, `rewrite_line`) + `parse_pe_symbols` — the COFF/exe-map crash-frame namer.
 
 ## Key concepts / gotchas
 
 * **Do not eyeball the log.** The classifier is built to override a naive read; the trailing `0x874E7D` fault is a hard-close teardown artifact, not a load bug.
-* **`phases` is the single extension point.** The milestone `LADDER`, `KNOWN_SOURCES`, the `INSTRUMENTATION`/`INIT_NOISE` source classes, `KNOWN_EIPS` (with `teardown` flags), and the faction job/contract module-name test all live in `src/phases.rs`. Extend there, not in `report`.
-* **Teardown EIPs never demote the verdict.** `KNOWN_EIPS` maps a faulting EIP to a subsystem label (e.g. MTRL 128-byte record size, `Mtrl_Parse` = `FUN_00858790`, the shader-registry NULL slot in draw loop `FUN_00855420`, the null-DXT1 texture BODY deref); each entry's comment states its own evidence. A `teardown`-flagged EIP is a hard-close artifact. An EIP absent from the table is reported as `UNRECOGNIZED` — a candidate new crash site to be triaged, not swallowed.
-* **HANG is a conjunction, not a timeout.** A HANG is declared only if progress stopped for `--hang-secs` **and** the tail after the last `[lua]`/`[world]` line is pool-dominated (more than half the remaining records are `[pool]`). A quiet-but-not-pool-dominated tail is not a hang.
+* **`phases` is the single extension point.** The milestone `LADDER`, `KNOWN_SOURCES`, the `INSTRUMENTATION`/`INIT_NOISE` source classes, `KNOWN_EIPS` (with `teardown` flags), and the faction job/contract module-name test all live in `src/phases.rs`. Extend there, not in `report`. Any edit to `LADDER` must bump `LADDER_VERSION`, or `ladder_version_pins_the_table` fails.
+* **A consumer reporting a `phase_idx` must report `LADDER_VERSION` with it.** The crate version cannot stand in for it: a patch release that never touches the table still bumps the crate version.
+* **The Process-init rung is version-independent.** It matches `PMC Blackbox v` (any banner version), and it is the only rung logged without `PMC_VERBOSE_LOG=1` — every other marker comes through the verbose-gated Lua hook.
+* **The crash record is found by the banner's shape.** pmc_blackbox writes a fault from two handlers (`==== VEH EXCEPTION …`, first-chance, and `==== UNHANDLED EXCEPTION …`, fatal, which carries the module resolution). loadprobe anchors on `==== … EXCEPTION …` and the last banner in the file wins — for a fatal fault, the UNHANDLED one.
+* **`module`/`offset` have three states.** `name+0xN` resolved (both set); `?+0xN` — inside a module the handler could not name: `offset` set, `module` `None`, and that offset is **not comparable to anything**, so drop the pair when aggregating; and `unknown module` (both `None`). A module name containing a path separator or whitespace is rejected. Use these fields rather than scraping `block[]`, which also holds a dump of process memory.
+* **Teardown EIPs never demote the verdict.** `KNOWN_EIPS` maps a faulting EIP to a subsystem label — among them the MTRL 128-byte record size in `Mtrl_Parse` (`FUN_00858790`), the shader-registry NULL slot in draw loop `FUN_00855420`, the null-DXT1 texture BODY deref, the Havok PHY2 wrapper relocator (`0x0248C0E9` / `0x0248C15A`, an authored-collision format fault), a broken external `lua_pcall` hook (`0x00868AEA` / `0x00868611`), and `_SYS._IMPORT` of a script no mounted WAD holds (`0x005AE362` v1.1 / `0x005AE372` v1.0). Each entry's comment states its evidence. Only a `teardown`-flagged EIP is a hard-close artifact. An EIP absent from the table is reported as `UNRECOGNIZED` — a candidate new crash site to triage.
+* **HANG is a conjunction, not a timeout.** A HANG is declared only if progress stopped for `--hang-secs` **and** the tail after the last `[lua]`/`[world]` line is pool-dominated (at least half the remaining timestamped records are `[pool]`). When every `[pool] free=` value in that tail is the same, it is reported as the steady free count. A quiet-but-not-pool-dominated tail is not a hang.
 * **"World entities online" is content-keyed, not index-keyed.** Phase 18 is matched on `Enabling …` + `portal` in the content, so reordering the ladder can't silently break it.
-* **Symbolization is post-analysis and out of the crash path by design.** The game's crash handler stays allocation-free; naming happens here where symbols are safe. `--symbolize` resolves against two offline sources — un-stripped `.asi`/`.dll` COFF symbol tables parsed directly by `symbolize.rs` (no `nm`, no external crate) and the curated `Mercenaries2.exe` VA→name map (image base `0x00400000`). The exe map is sparse, so a nearest match further than `0x4000` bytes is dropped rather than mislabelled. If it finds no symbol source it warns to stderr and leaves the crash block untouched.
-* **The exe annotation map must be named explicitly.** It lives in a sibling research repo whose location this crate cannot derive, so it comes from `--exe-symbols` or `$MERCS2_EXE_SYMBOLS`. An absent map is not fatal — the COFF symbols beside the log are an independent source and either alone is useful.
+* **Symbolization is post-analysis and out of the crash path by design.** The game's crash handler stays allocation-free; naming happens here. `--symbolize` resolves against two offline sources — un-stripped `.asi`/`.dll` COFF symbol tables parsed directly by `symbolize.rs` (no `nm`, no external crate) and the curated `Mercenaries2.exe` VA→name map (image base `0x00400000`). The exe map is sparse, so a nearest match further than `0x4000` bytes is dropped rather than mislabelled.
+* **The exe annotation map is named explicitly, and is optional.** It lives in a sibling research repo whose location this crate cannot derive, so it comes from `--exe-symbols` or `$MERCS2_EXE_SYMBOLS`. Without it, the COFF symbols beside the log are still used; only when neither source exists does `--symbolize` warn on stderr and leave the crash block untouched. (`--help` describes `--exe-symbols` as "required when `--symbolize` is used"; the code does not enforce that.)
 * **`build: []` means the run is not self-attributing.** Without pmc_bb's `[blackbox] BUILD` lines the metrics can't be bound to the exact artifacts that produced them, and the tool says so.
+* **The classifier is locked by committed captures.** `tests/fixtures.rs` runs the binary with `--json` over five real `pmc_blackbox.log` captures in `tests/fixtures/`; a missing fixture fails the suite rather than skipping.
 
 ## See also
 
-* [mercs2_probe](mercs2_probe) — static probing of the game binary; the crash findings behind `KNOWN_EIPS` come from the same work.
-* [mercs2_reassemble](mercs2_reassemble) — reassembly/annotation work that feeds the exe VA→name map used by `--symbolize`.
+* [mercs2_formats](mercs2_formats) — `load_ladder` (the ladder exported to `m2-sdk.dll`) and `game_paths::GAME_DIR_VARS`, whose env vars loadprobe mirrors.
+* [mercs2_mod_runtime](mercs2_mod_runtime) — `m2-sdk.dll`, whose load triggers share this ladder.
+* [mercs2_probe](mercs2_probe) — static probing of the game's data and binary.
+* [mercs2_reassemble](mercs2_reassemble) — subsystem attribution over the decompiled exe.
 * [anim_patch](anim_patch) — sibling diagnostics/patch tool.
-* [mercs2_formats](mercs2_formats) — owns `game_paths::GAME_DIR_VARS`, whose install-resolution logic loadprobe mirrors by hand.
-* [wad_simulator](wad_simulator) — the offline load simulator the black-box captures come from exercising.
+* [wad_simulator](wad_simulator) — the offline structural WAD checker; loadprobe is the in-game gate after it.
 * [Getting-Started](Getting-Started), [Architecture](Architecture)
