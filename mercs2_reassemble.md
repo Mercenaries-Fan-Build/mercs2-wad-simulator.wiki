@@ -2,7 +2,7 @@
 
 Reassemble the decompiled Mercenaries 2 engine out of the 27k-function Ghidra corpus by joining every attribution source in the repo onto the master function list, then flag the unmapped residue for manual review.
 
-**Kind:** binary (`mercs2_reassemble`, single `src/main.rs`). **Maturity:** mature — a complete, working corpus join with a full report suite (module `.c` files, MANIFEST, COVERAGE, REVIEW_QUEUE, CLASSIFICATION, UTILITY_REPORT); no stubs or `todo!()`. **Key deps:** `clap` (CLI), `serde_json` (code-map / binding-map parsing), `walkdir` (corpus scrape). Notably it uses **no regex** — address scanning is hand-rolled.
+**Kind:** binary (`mercs2_reassemble`, single `src/main.rs`). **Key deps:** `clap` (CLI), `serde_json` (code-map / binding-map parsing), `walkdir` (corpus scrape). It uses **no regex** — address scanning is hand-rolled.
 
 ## What it is / why it exists
 
@@ -51,9 +51,9 @@ With explicit paths, and scraping an extra directory (e.g. the `.claude` memory 
 
 ```
 cargo run -p mercs2_reassemble -- \
-  --repo-root C:/Users/Shadow/Desktop/notes-on-the-released-game \
-  --out C:/Users/Shadow/Desktop/notes-on-the-released-game/output/engine_reassembled \
-  --extra-refs C:/Users/Shadow/.claude/projects/.../memory
+  --repo-root /path/to/notes-on-the-released-game \
+  --out /path/to/notes-on-the-released-game/output/engine_reassembled \
+  --extra-refs /path/to/.claude/projects/<project>/memory
 ```
 
 CLI flags (all optional):
