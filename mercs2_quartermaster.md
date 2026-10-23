@@ -1,67 +1,107 @@
 # mercs2_quartermaster
 
-The **Shipment** format for Mercenaries 2 mods, plus the linter and builder that read it — and the `qm` CLI that runs them.
+The **Shipment** format for Mercenaries 2 mods, plus the linter, builder and linker that read it — and
+the `qm` CLI that runs them.
 
-*Library **and** binary (`qm`), and mature: the full read → lint → lower pipeline is implemented and lowers every contribution kind end-to-end against retail WADs (with one honest exception, below). Key dependencies: [mercs2_formats](mercs2_formats) (WAD/ASET/codec layer), [mercs2_luac](mercs2_luac) (the single Lua 5.1 compiler the script linker uses), [wad_simulator](wad_simulator) (the texture-size predicate M0003), `clap`, and `serde` + `serde_norway`/`serde_json`/`toml` for the one-model-three-formats read path.*
+**Kind:** library + binary (`qm`) · version 5.0.0
+
+Key dependencies: [mercs2_formats](mercs2_formats) (WAD/ASET/codec layer), [mercs2_luac](mercs2_luac)
+(the Lua 5.1 compiler the script linker uses), [wad_simulator](wad_simulator) (the texture-size
+predicate behind M0003), [mercs2_audio](mercs2_audio) (bank encoding, decode/encode side only — no
+device output), `clap`, `semver`, `sha2`, `png`, and `serde` with `serde_norway` / `serde_json` /
+`toml` for the one-model-three-formats read path.
 
 ## What it is / why it exists
 
-A *Shipment* is a mod package: a `manifest.yaml` (or `.json`/`.toml`) describing what it contributes, a `src/` directory holding the files, and nothing else. The *Quartermaster* is what turns one into an overlay WAD the game will load. **Neither the [Workshop](mercs2_workshop) nor the Modkit owns the format — this crate does, and both are clients.**
+A *Shipment* is a mod package: a `manifest.yaml` (or `.yml` / `.json` / `.toml`) describing what it
+contributes, a `src/` directory holding the files, and nothing else. The *Quartermaster* is what turns
+one into an overlay WAD the game will load, and what reconciles a whole installed set of them.
+**Neither the [Workshop](mercs2_workshop) nor the Modkit owns the format — this crate does, and both
+are clients.**
 
 The reason a linter sits in front of the builder is the defining fact about this engine:
 
 > Mercenaries 2 does not report asset errors. It hangs on a loading screen.
 
-A texture whose declared page count is one short of what it inflates to overruns the engine heap. An ASET row naming a LOD block that is not in the WAD makes the streamer size a buffer from a garbage index and request something on the order of 549 GB. Neither produces a message, a log line, or a crash dump — just a frozen screen and a modder with nothing to go on.
+A texture whose declared page count is one short of what it inflates to overruns the engine heap. An
+ASET row naming a LOD block that is not in the WAD makes the streamer size a buffer from a garbage
+index and request something on the order of 549 GB. Neither produces a message, a log line, or a
+crash dump — just a frozen screen and a modder with nothing to go on.
 
-Every lint rule is one of those traps, reversed out of the engine and given a stable `Mxxxx` code, a one-line title, and a link to where the trap is written up. **That rule set is the real product; the builder is what makes it enforceable.** Rules that are known but not yet implemented stay *registered* and are printed by `qm rules` under their own heading — a linter that silently omits its most dangerous checks reads as a clean bill of health, which is worse than no linter.
+Every lint rule is one of those traps, given a stable `Mxxxx` code, a one-line title, and a link to
+where the trap is written up. Rules that are known but not checked stay *registered* and are printed
+by `qm rules` under their own heading — a linter that silently omits its most dangerous checks reads
+as a clean bill of health, which is worse than no linter.
 
 ## Where it fits
 
-This is the authoring hub of the [wad_simulator](wad_simulator) toolset — the crate a mod author interacts with directly, whether through `qm` or through a GUI that drives it.
+The authoring hub of the [wad_simulator](wad_simulator) toolset — the crate a mod author interacts
+with, through `qm` or through a GUI that drives it.
 
-- **Depends on** [mercs2_formats](mercs2_formats) for every WAD/ASET/codec operation, [mercs2_luac](mercs2_luac) to compile the merged `scripts_vz`/`resident` Lua block, and [wad_simulator](wad_simulator) for the retail-verified texture-size predicate behind M0003. It takes the Lua corpus and the game stack as **paths**, never as crate dependencies, to stay headless.
-- **Is depended on by** [mercs2_workshop](mercs2_workshop) (the GUI publishes through this format) and the Modkit. Because `mercs2_script` now runs `mercs2_luac`'s VM — one Lua in the workspace — the Workshop can link this crate directly, which was previously a hard prohibition (two vendored Luas exporting the same C symbols was a runtime `SIGSEGV`, not a link error).
+- **Depends on** [mercs2_formats](mercs2_formats) for every WAD/ASET/codec operation,
+  [mercs2_luac](mercs2_luac) to compile linked Lua, [wad_simulator](wad_simulator) for M0003's
+  predicate, and [mercs2_audio](mercs2_audio) to encode and fork sound banks. It takes the game stack
+  and the decompiled Lua corpus as **paths**, never as crate dependencies, to stay headless.
+- **Is depended on by** [mercs2_workshop](mercs2_workshop), whose Quartermaster dock is its UI front
+  end, and by [mercs2_engine](mercs2_engine) as a dev-dependency only (`tests/one_lua.rs` links it
+  beside the script host to prove the two Lua consumers coexist). Modkit drives `qm` through the
+  `load-request.json` / `load-plan.json` contract.
+- Native mods share the [mercs2_mod_runtime](mercs2_mod_runtime) (`m2-sdk.dll`), which a Shipment
+  depends on through `load.requires`.
 
-For the format itself see [Shipment-Authoring](Shipment-Authoring) and [Contribution-Kinds](Contribution-Kinds); for the deploy story see [Quartermaster-Workflow](Quartermaster-Workflow).
+For the format see [Shipment-Authoring](Shipment-Authoring) and
+[Contribution-Kinds](Contribution-Kinds); for the CLI and deploy see
+[Quartermaster-Workflow](Quartermaster-Workflow).
 
 ## Usage — the `qm` CLI
 
-Prebuilt `qm` binaries are attached to each release, so nothing here needs a Rust toolchain; the Modkit manages the local copy.
+Prebuilt `qm` binaries are attached to each release, so nothing here needs a Rust toolchain; Modkit
+manages its own copy. From source: `cargo build --release -p mercs2_quartermaster` (the crate's only
+binary is `qm`).
 
 ```
-qm lint  [DIR] [--with-game] [--game DIR] [--names FILE]   check a Shipment — no game install needed
-qm build [DIR] --out DIR --game DIR                        lower it into an overlay WAD
-qm link  DIR... --out DIR --game DIR                       link several installed Shipments' Lua into one WAD
-qm extract-states TARGET  --game DIR                        dump a destructible's state machine to edit
-qm extract-world  LAYER   --game DIR                        dump a placement layer's entities to edit
-qm rules                                                    what is checked, what is not, and where each is documented
+qm lint [DIR] [--with-game] [--game DIR] [--names FILE] [--report FILE] [--original-data DIR]
+qm check-range --report FILE -- RANGE...
+qm manifest-info FILE
+qm compile-lua FILE... [--chunk-name NAME] [--out-dir DIR]
+qm build [DIR] [--game DIR] [--out DIR] [--corpus DIR | --workshop-data DIR]
+         [--names FILE] [--original-data DIR]
+qm preflight (DIR... | --request FILE) --out DIR [--game PATH]
+qm link (DIR... | --request FILE) --out DIR [--game PATH] [--corpus DIR | --workshop-data DIR]
+        [--original-data DIR]
+qm extract-states TARGET [--game DIR] [--names FILE]
+qm extract-world LAYER [--game DIR] [--names FILE]
+qm extract-tiny MODEL --out DIR [--game DIR] [--names FILE]
+qm rules
+qm kinds [--json]
 ```
 
-Lint every push in CI (hermetic — no game, no network):
+| subcommand | what it does | needs the game |
+|---|---|---|
+| `lint` | Check a Shipment. Hermetic; `--with-game` also runs the rules that need the retail WADs. `--report` writes the findings as `lint-report.json`. | no (`--with-game`: yes) |
+| `check-range` | Check semver ranges with the grammar qm applies to manifest ranges (M0172); writes `range-report.json`. | no |
+| `manifest-info` | Print `{"name": …, "version": …}` for one manifest file, after parsing and validating it. | no |
+| `compile-lua` | Compile `.lua` files with the game's Lua compiler under a bare chunk name and check each chunk's LuaQ header; prints `ok <file> <bytes> <sha256>`. | no |
+| `build` | Lint as a gate, lower every contribution, assemble the overlay WAD, self-check it, write it. Output defaults to `<shipment>/_build`. | yes |
+| `preflight` | Check a set of Shipments — requirements, versions, conflicts, superseded files, load order — and write `load-plan.json`. Opens no WAD. | only for `supersedes` |
+| `link` | Compute the set's load plan, then link the set's scripts, string tables, sound banks, effects, templates and sprites into one WAD mounted last. | yes |
+| `extract-states` | Dump a destructible's state machine as an editable `states:` file. | yes |
+| `extract-world` | Dump a placement layer's entities as an editable `edit_world` file. | yes |
+| `extract-tiny` | Take a TINY stand-in apart into an `add_tiny_geometry` contribution and its `.glb`. | yes |
+| `rules` | Every rule: hermetic, game-gated, artifact checks, and known-but-unchecked. | no |
+| `kinds` | Every contribution kind this `qm` reads; `--json` prints `{"format":2,"kinds":[...]}`. | no |
+
+`--game` takes `vz.wad`, the install root, or its `data` folder; without it the host's install is
+discovered. Script-touching builds and every link need the decompiled Lua corpus: `--corpus DIR`, or
+`--workshop-data DIR` / `$MERCS2_WORKSHOP_DATA` naming a reference bundle whose `lua/` subtree is the
+corpus. There is no fallback to a build-machine path. The shader kinds read the original
+`shader3.bin` / `shader3Low.bin` only from `--original-data DIR`, which is required when a Shipment
+has one.
 
 ```sh
-qm lint ./my-shipment
-```
-
-Build against your local install, letting host discovery find the game and the workspace name table:
-
-```sh
-qm build ./my-shipment --out ./my-shipment/build --game "C:/GOG Games/The Saboteur"
-```
-
-Script-touching Shipments need the decompiled Lua corpus. Point at it directly, or at the reference bundle whose `lua/` subtree is the corpus (as `mercs2_workshop --pack-data` ships it):
-
-```sh
-qm build ./my-shipment --corpus ./corpus/lua
-# or
-MERCS2_WORKSHOP_DATA=./reference-bundle qm build ./my-shipment
-```
-
-At deploy, link the **whole installed set** so two script-touching Shipments coexist instead of annihilating each other (see *Composition* below):
-
-```sh
-qm link ./mods/* --out ./link --corpus ./corpus/lua
+qm lint ./my-shipment                                      # CI: no game, no network
+qm build ./my-shipment --game "C:/Games/Mercenaries 2" --corpus ./corpus/lua
+qm link ./mods/* --out ./link --corpus ./corpus/lua        # the whole installed set
 ```
 
 ### Exit codes — gate on the code, never on a printed count
@@ -69,93 +109,164 @@ qm link ./mods/* --out ./link --corpus ./corpus/lua
 ```
 0  clean (warnings may have been printed)
 1  findings at Error or above, including every HANG-class rule
-2  the command could not run at all (no manifest, no game stack, bad usage)
+2  the command could not run at all (no manifest, a manifest that fails to parse or validate,
+   no game stack, bad usage)
 ```
 
-`1` and `2` are distinct **on purpose**. CI must tell "this Shipment is wrong" from "this runner has no game install"; collapsed into one nonzero code, a misconfigured runner reads as a failing mod. A caller that discards stdout must still be unable to ship a broken Shipment — so the build is gated on the exit code.
+`1` and `2` are distinct on purpose: CI must tell "this Shipment is wrong" from "this runner has no
+game install". Manifest validation (format, slug, reserved name M0211, ranges M0172, self-reference
+M0173, unknown fields, removed kinds) is an exit-`2` condition of `qm lint`, not a finding. `build` exits `1` for a lint block, an artifact self-check failure, or a superseded
+file still present; `link` exits `1` when the load plan is not ok (and links nothing) or the artifact
+check fails. `manifest-info`, the extractors, `rules` and `kinds` never exit `1`. Findings print
+worst-first to stderr, keeping stdout pipeable. The full per-command contract is in
+[Quartermaster-Workflow](Quartermaster-Workflow#the-exit-code-contract).
 
 ### Using it as a library
 
-The public API mirrors the pipeline. The read path leads on an internally-tagged `Contribution` enum so the same document deserializes identically from YAML, JSON, and TOML:
+The public API mirrors the pipeline:
 
 ```rust
-use mercs2_quartermaster::{open_shipment, lint, build, GameStack};
+use mercs2_quartermaster::{blocks_build, build, lint, open_shipment, GameStack};
 
-let shipment = open_shipment("./my-shipment")?;               // discover + parse + validate
-let findings = lint::lint(&shipment.manifest, Some(&shipment.root), None);
-if lint::blocks_build(&findings) {
-    // Hang/Error present — do not build
+let shipment = open_shipment(Path::new("./my-shipment"))?;   // discover + parse + validate
+let findings = lint(&shipment.manifest, Some(&shipment.root), None);
+if blocks_build(&findings) {
+    // Error or Hang present — do not build
 }
-let mut stack = GameStack::open(&[game_dir])?;                // the WAD stack, path-in
-let report = build::build(&shipment, Some(&mut stack), None, out, corpus)?;
+let mut stack = GameStack::open(&[vz_wad])?;                 // the WAD stack, path-in
+let report = build(&shipment, Some(&mut stack), None, None, Some(corpus), None)?;
 ```
 
-Other entry points worth knowing: `mercs2_quartermaster::from_str(text, Format)` for a raw parse+validate, `contribution_yaml(&c)` to render a single recipe as the exact block a manifest would embed (this is the Workshop's "show me what this does"), and the `blast` module (`claims`, `conflicts`, `unsatisfied_reads`) for the claim/read-set computation the conflict system runs.
+`build(shipment, game, names, out_dir, corpus_root, original_data)` returns
+`Err(BuildError::Blocked(..))` rather than a report when the linter blocks — the gate is the return
+type. Other entry points:
 
-## Contribution kinds, in brief
+- `from_str(text, Format)` — parse and validate manifest text; a removed kind is
+  `ReadError::RemovedKind` naming the reason.
+- `to_yaml(&manifest)` and `contribution_yaml(&c)` — YAML is the one format the Quartermaster writes;
+  `contribution_yaml` renders one contribution as the block a manifest would embed.
+- `lint::game_checks`, `lint::fx_game_checks`, `lint::shader_game_checks`, `lint::artifact_checks`
+  — the game-gated and artifact stages.
+- `build::link_installed(&[PlanInput], &mut GameStack, corpus, out_dir, original_data)` — the
+  cross-Shipment link behind `qm link`.
+- `compat::plan(&[PlanInput], Producer, game_root)` — the load plan behind `qm preflight`.
+- `claims`, `conflicts`, `self_conflicts`, `unsatisfied_reads`, `merge_class` — the blast-radius
+  computation the conflict system runs.
+- `Contribution::ALL_KINDS` / `Contribution::REMOVED_KINDS`, `FORMAT_VERSION` (2),
+  `DENY_LISTED_DLL_STEMS`.
 
-One ordered, internally-tagged list; cross-kind apply order within a Shipment is preserved. Each is classified into a **layer** — Data, Script, Code, Runtime — because that decides how it composes:
+## Modules
 
-| kind | layer | note |
-|---|---|---|
-| `add_outfit` | Data + Script | Two coins in one: **with** a `model` file it injects a novel mesh onto a donor rig and adds the `_tOutfits` row; **without**, it just re-skins a model the game already ships. |
-| `add_model` | Data | New-hash mesh injected into a chosen donor draw group. |
-| `add_texture` | Data | Standalone named texture (distinct from `replace_texture`, which is same-hash overwrite). |
-| `add_sound` | Data | Opaque `soundbank`/`sounddb`/`wavebank` copied **verbatim** — nothing here encodes audio. |
-| `add_movie` | Data | A Scaleform GFx movie added as `cfx_pack`. The **only** Data kind that needs no game stack. |
-| `add_ui` | Data + Script | `add_movie` + the generated Lua that binds the movie to a `FlashWidget`. |
-| `replace_texture` | Data | Same-hash, last-mounted-wins. Non-destructive to the base WAD. |
-| `patch_lua` | Script | A *declared mutation*, reconciled at `qm link`, not a finished block. |
-| `edit_state_machine` | Data | Returns `Unsupported` **with a reason** — see Status. |
-| `edit_world` | Data | Move/rotate/re-model entities in a placement layer in place. |
-| `activate_layer` | Script | Turn a hidden `vz_state` overlay on permanently via `MrxLayerManager`. |
-| `edit_stringdb` | Data | Same-hash edit of a shipped string table (arbitrary-length edits supported). |
-| `native_hook` | Code | Places one `.asi`; chooses its own directory. |
-| `place_file` | Code | Places the companions an `.asi` reads (`.ini`, framework `.lua`) into a **named** destination, never a path. |
-| `raw` | any | The open lower bound: opaque payload + a declared blast radius. |
+| module | what it holds |
+|---|---|
+| `manifest` | The manifest model — `Manifest`, `Shipment`, `Load`, `Requirement`, `Contribution` and every kind's types — and `validate`. One serde model reads YAML, JSON and TOML. |
+| `discover` | Finding a Shipment on disk: exactly one `manifest.*`, and every source path under the root (lexically, then by canonicalisation to catch outward symlinks). |
+| `lint` | The numbered rules: `RULES` (hermetic), `GAME_RULES`, `ARTIFACT_RULES`, `PENDING`, and the stages that run them. |
+| `blast` | Blast radius: each contribution's claims with an access (read / write) and a merge class, and cross-Shipment conflicts. Unrecognised targets are `Exclusive`. |
+| `compat` | Compatibility across a set: requirements, versions, capabilities, declared and claimed conflicts, superseded files, and the load order. |
+| `plan` | `load-request.json` in, `load-plan.json` out — the machine-readable contract with Modkit — plus `lint-report.json` and `range-report.json`. |
+| `build` | Lint gate → lower → assemble → self-check → write, the `placement.json` record, and `link_installed`. |
+| `link` | The Lua linker: appends concatenated in load order and compiled once, `add_script` / `replace_lua`, and the generated `qm_modloader` / `qm_shell_modloader`. |
+| `game` | The game stack — the retail WADs a build reads, opened from paths it is given. |
+| `names` | Reverse hash → name, for M0130 and the extractors. |
+| `pe` | The PE header check for `native_hook` plugins and `add_runtime_dll` DLLs (i386, DLL). |
+| `language` | What `add_language` forks besides the string table: fonts, atlases, voice-over tables. |
+| `sound` | `add_sound`, `replace_sound_bank`, `replace_sound_cue` lowered to the bank tables the engine loads. |
+| `shader` | `replace_shader` / `add_shader`: shader families, store edits, registration checks and the `<shipment>.shaders.h` header. |
+| `shader_import` | `add_model`'s shader import: the vertex and pixel shaders a host group and its materials name. |
+| `effect` | The effect author form: a particle effect declared node by node, lowered to and expressed from the effect container. |
+| `template` | The template author form: a world template declared field by field, checked against the `worldentity` schemas. |
+| `fx` | The `replace_fx` edits form, target resolution, and the effects / templates / sprites merge `qm build` and `qm link` share. |
+| `sprite` | `add_fx_sprite`: sprites drawn into the free square of the `vfx` atlas, and their `fxdict` records. |
+| `states` | The `states:` schema for `edit_state_machine` — extract, then edit. |
+| `world` | The `edit_world` schema — a layer's entities as editable YAML. |
+| `tiny` | `add_tiny_geometry`: the TINY stand-in, its slot plan, and `extract-tiny`'s decomposition. |
+
+## Contribution kinds
+
+The 36 kinds, their layers, and which page documents each are on
+[Contribution-Kinds](Contribution-Kinds). `qm kinds` prints the authoritative list.
 
 ## Key concepts / gotchas
 
-**A name is preferred; a bare hash is legal.** Anywhere an existing asset is referenced, `0xHHHHHHHH` resolves to that hash and anything else is hashed as a name — every such site routes through `asset_hash`. Hashing the *string* `"0x56130E64"` yields `0xC6B71C1F`, so a builder that parsed a hash while the conflict system re-hashed it would claim one asset and write another. The linter offers the name when it can reverse one (M0130), because a hash is one-way and a manifest full of them cannot be reviewed — but that is a suggestion, not a gate.
+**A name is preferred; a bare hash is legal.** Anywhere an existing asset is referenced,
+`0xHHHHHHHH` resolves to that hash and anything else is hashed as a name — every such site routes
+through `manifest::asset_hash`. Hashing the *string* `"0x56130E64"` yields `0xC6B71C1F`, so a builder
+that parsed a hash while the conflict system re-hashed it would claim one asset and write another.
 
-**Three stages, because they need different inputs.** `lint` is hermetic (manifest + `src/`, runs anywhere including CI); `game_checks` also needs the retail WADs (the author's machine); `artifact_checks` runs against the WAD *just assembled*, before it is written to disk. That last stage is the only one that can catch a defect the **lowering** introduced rather than one the author wrote — and it runs before the write, so a WAD that would hang the game never reaches disk where its presence would read as success.
+**Three stages, because they need different inputs.** `lint` is hermetic (manifest + `src/`, runs
+anywhere including CI); the game checks also need the retail WADs; the artifact checks run against
+the WAD *just assembled*, before it is written. That last stage is the only one that can catch a
+defect the lowering introduced, and because it runs before the write, a WAD that would hang the game
+never reaches disk.
 
-**Composition: two mods shipping the same block silently annihilate each other**, and the engine's arbitration rules disagree with one another:
+**Composition: two mods shipping the same block silently annihilate each other**, and the engine's
+arbitration rules disagree with one another:
 
 - the WAD stack is **last-mounted-wins**
 - the runtime chunk registry is **first-writer-wins**
 - string databases are **last-registered-wins**, with a cap of eight
 - ASI plugins arbitrate not at all
 
-So a Shipment declares its blast radius — a write-set *and* a read-set — and the Quartermaster resolves conflicts before anything is built. The default is **fail-closed**: a contribution whose effect cannot be reasoned about is treated as exclusive rather than assumed safe.
+So every contribution declares a blast radius — a write-set *and* a read-set — and conflicts are
+resolved before anything is built. The default is **fail-closed**: a target whose merge behaviour is
+not known is `Exclusive`.
 
-**Lua is the case that forced the design.** Scripts load from a *block*, not per-hash, so editing one script means re-emitting every script in that block — and two script-touching Shipments cannot both win as standalone overlays. `qm link` composes the installed set's declared source-appends onto the base script, compiles once, and emits a single WAD mounted last. `patch_lua` reaches **two** blocks: `scripts_vz` (114 content scripts) and `resident` (~240 always-loaded framework modules). The resident block is **mixed** — those ~240 Lua chunks sit among ~7,000 entries of other types — so the lookup is **type-aware** (a 32-bit name-hash collision would otherwise splice compiled Lua into a texture), and the republished block carries an ASET row for **every** entry, copied from the base WAD (an asset in a block with no row naming it is the M0004 hang, and `type_id` selects the loader, so the row must come from the WAD — the workspace type-hash table is wrong for 12 of 36 ids).
+**What `qm link` merges.** Each Shipment's own build re-emits whole blocks, valid standalone; `qm
+link` re-emits the set-wide version of each, in load order:
 
-**Paths are never discovered by this crate.** The WAD stack arrives as an argument; resolution is the host's job (a Settings page, `qm --game`, or nothing in CI). Notably, the name table and Lua corpus are looked up next to the *executable* and the working directory — **never** `CARGO_MANIFEST_DIR`, which bakes the build machine's path into the released binary. That class of "worked on one dev machine" bug shipped here before; a released `qm` with a `CARGO_MANIFEST_DIR` corpus guess resolved to the author's checkout and left every other install unable to link.
+- **Scripts.** Scripts load from a *block*, not per hash. `qm link` composes every Shipment's
+  declared appends onto the base script, compiles once, and splices it into its block. `patch_lua`
+  reaches `scripts_vz` (114 content scripts) and the `resident` block (~240 always-loaded framework
+  modules). The resident block is mixed with ~7,000 entries of other types, so the lookup is
+  type-aware, and the republished block carries an ASET row for **every** entry, copied from the base
+  WAD (an asset with no row is the M0004 hang, and the row's `type_id` selects the loader).
+- **String tables.** Every Shipment's `edit_stringdb` / `add_stringdb_keys` / `replace_stringdb_text`
+  on one table merge into one link-owned table, the later write winning.
+- **Sound banks** a `replace_sound_cue` targets, per carrier (overlay, shell patch, language patch).
+- **Effects, templates and sprites** — the one effects block, the `worldentity`, the `fxdict` and the
+  `vfx` atlas.
+- **Shader stores** — every Shipment's shader edits applied to the originals in load order.
 
-**`place_file` and `native_hook` cannot name a path into the game.** `native_hook` has no destination field at all; `place_file`'s `dest` is a closed set of names (`game_root`, `scripts`, `plugins`, `update`, `on_boot`, `on_load`, `on_key`). So `Mercenaries2.exe` and `data/vz.wad` are unreachable *by construction* — `..`, `/etc/passwd`, `C:\Windows`, `\\host\share` and symlinks don't get rejected, they don't **parse**. The filename comes from the source file, with `.wad`/`.exe`/`.dll` and the loader's reserved name refused outright. (The three `scripts/On*` rungs rest on weaker evidence and are recorded as weaker.)
+The load plan's `link_block_paths` names every block the link re-emits, so a deploy step drops the
+per-Shipment copies of exactly those.
 
-**The `jen`/`jennifer` wardrobe split.** The tool prefers and shows `jen`, but the runtime `_tOutfits` table is keyed `jennifer`. Every site that turns a `wearer` into a table key must route through `wearer_table_key`, or an outfit silently appends to a table the game never reads (the M0140 failure).
+**The load order comes from `requires`.** A Shipment loads after the Shipments it requires; the
+request order (the installer's list) breaks every tie; a cycle is M0174 and leaves no order. The
+same order decides append concatenation, which string write wins, `add_script` mint order and the
+`qm_modloader` bake.
 
-**Dense foreign-rig characters need `single_group`.** A draw group caps at ~48 distinct bones / 8 palette ranges. A dense import (donor-transfer resampling the retail rig can pull in 50+ bones) is otherwise forced onto the multi-group balanced split, which a foreign-rig character has been observed to render unstably (culls/teleports on camera rotation). `single_group` takes the proven single-host path at the cost of per-material textures and donor-resampled limb polish.
+**Paths are never discovered by the build.** The WAD stack arrives as an argument. `qm` looks up the
+name table next to the *executable* and then the working directory — never `CARGO_MANIFEST_DIR`,
+which bakes the build machine's path into a released binary — and the Lua corpus only where
+`--corpus` / `--workshop-data` / `$MERCS2_WORKSHOP_DATA` name it.
 
-## Status
+**The Code layer cannot name a path into the game.** `native_hook` has no destination field and
+places its `.asi` in `scripts/`; `place_file`'s `dest` is a closed set of names (`game_root`,
+`scripts`, `plugins`, `update`, `on_boot`, `on_load`, `on_key`); `add_runtime_dll` always places
+`<shipment.name>.dll` in the game root. `..`, `C:\Windows` and a symlink are not rejected — they do
+not parse. The filename comes from the source file; `.wad`, `.exe` and `.dll` (a `.dll` except
+through `add_runtime_dll`) and the loader's own reserved name are refused. `pmc_bb`, `cruise`,
+`dxwrapper` and `binkw32` are also reserved Shipment names (M0211).
 
-Mature. The full pipeline — manifest model, cross-format read path, lint/game/artifact rule stages, blast-radius conflict computation, and the build path with its Lua linker — is implemented and covered by tests (conformance, composition, link, lint, discovery, doc-links, CLI).
+**The `jen` / `jennifer` wardrobe split.** The tool prefers and shows `jen`, but the runtime
+`_tOutfits` table is keyed `jennifer`. Every site that turns a `wearer` into a table key routes
+through `manifest::wearer_table_key`, or an outfit appends to a table the game never reads (M0140).
 
-Every contribution kind lowers end-to-end against retail WADs **except `edit_state_machine`**, which returns `Unsupported` *with the reason* rather than being quietly skipped — a dropped contribution produces a WAD that looks fine and does nothing. (`raw` and `native_hook` used to share that sentence; both lower now.) `add_movie`, `add_ui`, `place_file`, and `native_hook` need no game stack, so they lower in template CI.
+**Dense foreign-rig characters need `single_group`.** A draw group caps at ~48 distinct bones / 8
+palette ranges, so a dense import is otherwise forced onto the multi-group split, where a foreign-rig
+character has been observed to render unstably. `single_group` keeps the whole mesh in one donor
+group with its own retargeted weights, at the cost of per-material textures.
 
-Known-but-unimplemented lint rules (the non-resident-costume wedge, the non-square `page_count` livelock) are registered in `PENDING` and printed by `qm rules`, so the gap is visible instead of being mistaken for a clean bill of health. `target: both` parses but is rejected by name in v1 (split-vs-shared semantics are deferred until a reimpl consumer is real).
-
-**Seams against other crates:** the game stack and Lua corpus cross the boundary as paths, not dependencies; codec work lives in [mercs2_formats](mercs2_formats); the Lua compiler is [mercs2_luac](mercs2_luac); the texture-size predicate is [wad_simulator](wad_simulator). The [Workshop](mercs2_workshop) and Modkit are clients above this crate, never owners of the format.
+**`target: both` parses only to be refused by name.** `retail` and `reimpl` are the targets.
 
 ## See also
 
+- [Contribution-Kinds](Contribution-Kinds) — every kind, by layer and by goal
 - [Shipment-Authoring](Shipment-Authoring) — the manifest format and `src/` layout
-- [Contribution-Kinds](Contribution-Kinds) — every kind in full
-- [Quartermaster-Workflow](Quartermaster-Workflow) — build, link, and deploy end to end
-- [wad_simulator](wad_simulator) · [wad_builder](wad_builder) — the WAD assembly layer beneath the builder
-- [mercs2_formats](mercs2_formats) · [mercs2_luac](mercs2_luac) — the format and Lua-compiler dependencies
+- [Quartermaster-Workflow](Quartermaster-Workflow) — lint, build, preflight, link, deploy
+- [mercs2_mod_runtime](mercs2_mod_runtime) — `m2-sdk.dll`, the runtime native mods share
+- [mercs2_formats](mercs2_formats) · [mercs2_luac](mercs2_luac) · [mercs2_audio](mercs2_audio) — the format, Lua-compiler and audio dependencies
+- [wad_simulator](wad_simulator) · [wad_builder](wad_builder) — the WAD-level tooling
 - [mercs2_workshop](mercs2_workshop) — the GUI client that publishes through this format
-- [mercs2_smuggler](mercs2_smuggler) · [densify](densify) · [mercs2_poc](mercs2_poc) — sibling author-facing tools
-- [Getting-Started](Getting-Started) · [Contribution-Kinds](Contribution-Kinds)
+- [Getting-Started](Getting-Started)
