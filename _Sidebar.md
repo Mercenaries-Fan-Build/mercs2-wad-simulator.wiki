@@ -11,11 +11,25 @@
 - [Contribution-Kinds](Contribution-Kinds)
 - [Quartermaster-Workflow](Quartermaster-Workflow)
 
+### Contribution kinds
+
+- [Models & Textures](Kinds-Models-and-Textures)
+- [Audio](Kinds-Audio)
+- [UI & Movies](Kinds-UI-and-Movies)
+- [Script](Kinds-Script)
+- [World](Kinds-World)
+- [Strings & Language](Kinds-Strings-and-Language)
+- [Animation](Kinds-Animation)
+- [Shaders & FX](Kinds-Shaders-and-FX)
+- [Code & Runtime](Kinds-Code-and-Runtime)
+- [Shop & Raw](Kinds-Shop-and-Raw)
+
 ---
 
 ### For Mod Authors
 
 - [mercs2_quartermaster](mercs2_quartermaster)
+- [mercs2_mod_runtime](mercs2_mod_runtime)
 - [wad_simulator](wad_simulator)
 - [wad_builder](wad_builder)
 - [mercs2_smuggler](mercs2_smuggler)
