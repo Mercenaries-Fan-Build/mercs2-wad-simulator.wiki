@@ -3,7 +3,7 @@
 The **Shipment** format for Mercenaries 2 mods, plus the linter, builder and linker that read it — and
 the `qm` CLI that runs them.
 
-**Kind:** library + binary (`qm`) · version 7.1.1
+**Kind:** library + binary (`qm`) · version 7.2.0
 
 Key dependencies: [mercs2_formats](mercs2_formats) (WAD/ASET/codec layer, and the `load_plan` types the
 load plan is written in), [mercs2_luac](mercs2_luac) (the Lua 5.1 compiler the script linker uses),
@@ -185,6 +185,7 @@ type. Other entry points:
 | `imports` | The link's import checks over the compiled DEPS: M0209 (a dependency nothing provides), M0313 (an `add_script` nothing that runs reaches), M0314 (the engine's load order), and M0315's `pcall(import(...))` scan. |
 | `outfits` | The wardrobe lists and character map the link generates per level per hero, read from the shipped `wifpmcinterior` and `mrxplayer` bytecode; the chatter sets of `data/chatter_sets.tsv`. |
 | `level` | `add_level` and `level_asset`: a level compiled into `data/<name>-patch.wad` above a deploy-time copy of `vz.wad`, and `level: vz` rows compiled into the overlay. |
+| `shell_extras` | qm's edit of the front end's `SHELL` movie (`data/shell_extras.tsv`), applied to the player's own `SHELL` from `shell.wad` so Extras ▸ Downloadable Content lists the installed levels and starts the one chosen; the movie read must be retail's and the movie written the reviewed result, each by sha256. |
 | `package` | `fetch_package`: the download into qm's cache, its size and sha256 check, the conversion against the player's `vz.wad`, and the staging copy whose `from:` rows are rewritten into the converted rows. |
 | `game` | The game stack — the retail WADs a build reads, opened from paths it is given — including a re-emitted block's LOD-rung closure. |
 | `names` | Reverse hash → name, for M0130 and the extractors. |
@@ -201,8 +202,9 @@ type. Other entry points:
 | `world` | The `edit_world` schema — a layer's entities as editable YAML — and the `add_placement` / `add_layer` entity file. |
 | `tiny` | `add_tiny_geometry`: the TINY stand-in, its slot plan, and `extract-tiny`'s decomposition. |
 
-The crate ships four data tables under `data/`: `hooks.tsv`, `chatter_sets.tsv`,
-`shader_families.tsv` and `shader_import_rules.tsv`.
+The crate ships six data tables under `data/`: `hooks.tsv`, `chatter_sets.tsv`,
+`shader_families.tsv`, `shader_import_rules.tsv`, `retail_movies.tsv` (the WADs retail ships each
+movie in, which routes `add_movie`) and `shell_extras.tsv` (the `SHELL` edit).
 
 ## Contribution kinds
 
