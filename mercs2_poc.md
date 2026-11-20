@@ -21,7 +21,7 @@ This is an end-of-chain **For Mod Authors** tool. It sits downstream of the form
 
 - **Depends on** [mercs2_formats](mercs2_formats) for all real work.
 - **Nothing depends on it as a library.** Its consumers are people and the Quartermaster workflow, which performs the equivalent injection when a Shipment's `add_outfit` injects a model (see [mercs2_quartermaster](mercs2_quartermaster) and [Contribution-Kinds](Contribution-Kinds)).
-- **One glTF reader.** `gltf.rs` is an 18-line adapter over `mercs2_formats::char_import::load_char_glb`, the same reader [mercs2_workshop](mercs2_workshop) uses, so the CLIs and the Workshop import a character's rigid bone-parented parts (eyes, teeth, equipment packs) the same way. Every tool that reads a `.glb` (all but `bind_agree`, which reads only a block) pulls it in with `#[path = "../gltf.rs"] mod gltf;`.
+- **One glTF reader.** `gltf.rs` is a thin adapter over `mercs2_formats::char_import::load_char_glb`, the same reader [mercs2_workshop](mercs2_workshop) uses, so the CLIs and the Workshop import a character's rigid bone-parented parts (eyes, teeth, equipment packs) the same way. Every tool that reads a `.glb` (all but `bind_agree`, which reads only a block) pulls it in with `#[path = "../gltf.rs"] mod gltf;`.
 
 To go from an injected block to something the game loads, see [wad_builder](wad_builder) / [wad_simulator](wad_simulator) and [Shipment-Authoring](Shipment-Authoring).
 
