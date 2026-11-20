@@ -2,7 +2,7 @@
 
 Reassemble the decompiled Mercenaries 2 engine out of the 27k-function Ghidra corpus by joining every attribution source in the repo onto the master function list, then flag the unmapped residue for manual review.
 
-**Kind:** binary (`mercs2_reassemble`, single `src/main.rs`). **Key deps:** `clap` (CLI), `serde_json` (code-map / binding-map parsing), `walkdir` (corpus scrape). It uses **no regex** — address scanning is hand-rolled.
+**Kind:** binary (`mercs2_reassemble`, single `src/main.rs`). **Key deps:** `clap` (CLI), `serde` / `serde_json` (code-map / binding-map parsing), `walkdir` (corpus scrape). It uses **no regex** — address scanning is hand-rolled.
 
 ## What it is / why it exists
 
@@ -96,6 +96,7 @@ Default `output/engine_reassembled/`:
 
 - [loadprobe](loadprobe) — classify how far a live world-load got from `pmc_blackbox.log`.
 - [mercs2_probe](mercs2_probe) — runtime/asset probing companion in the same section.
+- [mercs2_exemap](mercs2_exemap) — the per-image build catalogue, Ghidra-export annotations and cross-image function match graph.
 - [anim_patch](anim_patch) — targeted diagnostic patching.
 - [securom_unwrap](securom_unwrap) — recovering the unpacked image whose upper region this tool labels `securom_drm`.
 - [Architecture](Architecture) — the engine-subsystem crates whose boundaries this reassembly maps.
