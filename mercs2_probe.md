@@ -142,6 +142,9 @@ Each group names its tier; "resolved" means tier 3.
 | `gfx-render <movie.gfx> <frames> <out.png> [--fonts <font.gfx>] [--goto <label>] <images.wad>...` | plays a movie and writes its last frame; images come from the WADs |
 | `gfx-shell <out.png> <width>x<height> [step]... <wad>...` | boots the shipped shell headless and walks it at 60 frames a second; steps are `wait:<frames>`, `down:<button>`, `up:<button>`, `mouse:<x>,<y>,<buttons>`, `call:<name>`, `key:<id>`, `pad:<vendor>,<product>,<name>`, `held:<input>,...`, `get:<path>`; WADs are listed last mounted first |
 | `gfx-actions <movie.gfx> <out.txt>` / `gfx-tags <movie.gfx> <out.txt>` | a movie's ActionScript as text / its display lists per frame (places, removes, scripts, labels) |
+| `gfx-swap-constant <in.gfx> <out.gfx> <from> <to> <target>...` | replaces one `ConstantPool` string in each named action block (`root:<frame>` or `sprite:<id>:<frame>`) with `mercs2_formats::gfx_actions::swap_constant`; the written movie must decode |
+| `gfx-patch-actions <in.gfx> <out.gfx> <patches.tsv>` | finds and replaces whole actions in named action blocks, remapping branches and function sizes (`gfx_actions::patch_actions`); the written movie must decode |
+| `retail-movies <out.tsv> <wad>...` | one row per (movie, WAD) for every `cfx_pack` movie the given WADs ship: name hash, rainbow name or `-`, WAD file name — the table qm routes `add_movie` with. Read from the ASET tables; a `-patch.wad` is refused |
 | `bink-audio <movie.bik> <track> <out.s16> [<other.s16>]` | decodes one audio track to 16-bit PCM; given another decode, says how far apart they are |
 | `bink-video <movie.bik> <frames> <reference.yuv>` | decodes the first frames and compares Y, U, V with a raw `yuv420p` decode; fails when any plane differs |
 | `bink-frame <movie.bik> <frame> <out.png>` | one frame as the game's movie widget converts it, with mean decode and conversion times |
