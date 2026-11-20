@@ -2,7 +2,9 @@
 
 The kinds that change the placed world: move or re-model entities a layer already places, add new
 entities or whole new layers, switch a layer on, add a far-distance TINY stand-in, swap a terrain
-cell, and rewrite a destructible's destruction state machine. Several of them start from a baseline
+cell, rewrite a destructible's destruction state machine, and add a whole level the game boots by
+name, or single assets of the main campaign, from PC-form containers. Several of them start from a
+baseline
 that `qm` extracts from the game (`qm extract-world`, `qm extract-states`, `qm extract-tiny`), which
 the author edits and points the contribution at. Every kind is listed in
 [Contribution-Kinds](Contribution-Kinds); where contributions sit in a manifest is
@@ -35,7 +37,8 @@ with no `Transform`, a `model` edit of one with no `ModelName`, and an edits fil
 block byte-identical to the base.
 
 The claim is exclusive on the layer, keyed on the hash of the `layer` string as written: another
-Shipment's `edit_world`, `add_placement` or `add_tiny_geometry` naming the same layer conflicts, since
+Shipment's `edit_world`, `add_placement` or `add_tiny_geometry` naming the same layer, or `add_layer`
+naming it as its `template`, conflicts, since
 the overlay replaces the whole block and the other's change would be absent. `qm link` does not merge
 layer blocks.
 
@@ -101,8 +104,8 @@ re-emitted at the base block's PTHS path with one primary ASET row for each sub-
 The build refuses when the needle matches no block or the block has no sub-block to clone from.
 
 The claim is on the hash of the `layer` string, as a key: two Shipments adding to the same layer
-conflict, and an `edit_world` of the same layer conflicts with it. `qm link` does not merge layer
-blocks.
+conflict even when their entity keys differ, and an `edit_world` of the same layer, or an
+`add_layer` naming it as its `template`, conflicts with it. `qm link` does not merge layer blocks.
 
 | field | required | meaning |
 |---|---|---|
@@ -116,12 +119,14 @@ blocks.
 | `key` | yes | The entity key (`u32`), written into each record. Choose one no placement in the game uses. |
 | `model` | yes | Model the entity renders: an asset name or a bare `0xHASH`. |
 | `pos` | yes | World position `[x, y, z]`. |
-| `quat` | no | Rotation, unit quaternion `[x, y, z, w]`. Wins over `yaw` when both are given. |
-| `yaw` | no | Rotation about the vertical (Y) axis in degrees, used when `quat` is absent. Neither given: no rotation. |
-| `name` | no | Gameplay name; the `Name` record stores `<name> 0x<key>`. Default `modent_<key as 8 hex digits>`. |
+| `quat` | no | Rotation, unit quaternion `[x, y, z, w]`. |
+| `yaw` | no | Rotation about the vertical (Y) axis in degrees. A record gives `quat` or `yaw`, never both; with neither it is unrotated. |
+| `name` | no | Gameplay name; the `Name` record stores `<name> 0x<key>`. Default `modent_<key as 8 lowercase hex digits>`. |
 
-The entity file's mappings are not closed to unknown fields: a misspelled optional field (`Yaw:`,
-`quaternion:`) is ignored rather than refused, so check the spelling.
+Each record is closed to unknown fields: a field outside the table (`position:`, `orientation:`)
+is refused by name, and in a list the message gives the index of the record. A record with both `quat` and `yaw`, an
+empty list, a file that is not YAML, and a document that is neither a mapping nor a list are
+refused too; the build names the file.
 
 ```yaml
 - kind: add_placement
@@ -138,7 +143,9 @@ pos: [2560.26, -13.18, -931.25]
 yaw: 0
 ```
 
-**Lint:** no kind-specific rule.
+**Lint:** `M0198` (needs the game, error) — a key two records of the entity file share, or a key
+the target layer's block already places in a `Transform`, `ModelName` or `Name` record. Retail
+places every entity key once. `qm lint --with-game` and `qm build` both report it.
 
 **When:** a few new props or objects in a layer the game already loads.
 
@@ -154,10 +161,10 @@ of the block the new sub-block is appended to and cloned from, and the new sub-b
 `pandemic_hash_m2(name)`, with a layer ASET row under that hash. Pair it with
 [activate_layer](#activate_layer), which marks the layer for addition by the same name.
 
-The claim is a key on `name`: two Shipments minting the same layer name conflict. The template block
-is re-emitted at its base PTHS path, as for add_placement, but it is not part of the claim: another
-Shipment that re-emits the same block (an `edit_world` or `add_placement` on it) is not reported as a
-conflict, and the WAD stack's last-mounted copy of the block is the one the game reads.
+Two claims, both keys: one on `name`, so two Shipments minting the same layer name conflict; and
+one on the `template` string, claimed as an `add_placement`'s `layer` is, because the template's
+whole block is re-emitted at its base PTHS path. Another Shipment's `add_placement`, `add_layer` or
+`edit_world` on the same template string conflicts.
 
 | field | required | meaning |
 |---|---|---|
@@ -184,7 +191,7 @@ conflict, and the WAD stack's last-mounted copy of the block is the one the game
   yaw: 30
 ```
 
-**Lint:** no kind-specific rule.
+**Lint:** `M0198` (needs the game, error) — a key two records of the entity file share.
 
 **When:** a self-contained set of placements that should be switched on as a unit — a mission's
 props, an alternate state of an area.
@@ -198,16 +205,21 @@ does: `MrxLayerManager.MarkForRemoval` for each layer it supersedes, then
 `MrxLayerManager.MarkForAddition` for the layer.
 
 There is no Data half and no append to a shipped script. The marks are baked into `qm_modloader`, a
-script the Quartermaster mints in the scripts block, reached by a trampoline appended once to
-`wifpmcinterior` however many Shipments register (the same loader
-[Kinds-UI-and-Movies](Kinds-UI-and-Movies#add_ui)'s `add_ui` uses). The trampoline wraps
-`wifpmcinterior`'s `_OnEnter`, the PMC-interior entry hook: after the game's own `_OnEnter` it
-imports `qm_modloader` and runs its registrations, once per Lua session (a guard in `_G._QM` makes
-later entries a no-op). Each registration runs under its own `pcall`, so an error in one does not
-stop the others, and each mark is skipped when `MrxLayerManager` or the mark function is missing.
-In `qm link` every Shipment's
-activations are baked into the one loader in load order. Because it links Lua, a Shipment with an
-`activate_layer` needs the corpus at build time, like the [Kinds-Script](Kinds-Script) kinds.
+script the Quartermaster mints in the scripts block beside `wifpmcinterior` (the same loader
+[Kinds-UI-and-Movies](Kinds-UI-and-Movies#add_ui)'s `add_ui` uses). qm's world entry, spliced onto
+the master script, loads `qm_modloader` as a library at qm's `world.scripts_loaded` hook. Each
+activation is subscribed to qm's `world.begin` hook, when player-visible gameplay first starts in a
+world, under the Shipment that declared it, and runs once per Lua VM: its `MarkForRemoval` calls
+first, then its `MarkForAddition`. Nothing wraps a mark in `pcall` or tests that `MrxLayerManager`
+exists: an error in a mark stops the game with a message naming the Shipment.
+
+In `qm link` every Shipment's activations are baked into the one loader in load order, and within
+one Shipment by `layer`. Because it links Lua, a Shipment with an `activate_layer` needs the corpus
+at build time, like the [Kinds-Script](Kinds-Script) kinds.
+
+Case does not matter in a layer name — `MrxLayerManager` lowercases it and the name hash folds case
+— but the spelling must name a layer the game holds. `MarkForAddition` records any name, so a
+misspelled one does nothing at runtime and reports nothing.
 
 | field | required | meaning |
 |---|---|---|
@@ -428,11 +440,207 @@ or spawns in each state.
 
 ---
 
+## add_level
+
+**Data, additive (two WADs of its own).** A level the game boots by name, compiled from the
+Shipment's [level_asset](#level_asset) rows.
+
+For a level `L` the engine opens `.\Data\L.wad`, then `.\Data\L-patch.wad` above it, and no other
+level WAD. A level uses the base game's scripts and models, so `qm build` writes three placements:
+
+| placement | what |
+|---|---|
+| `level_patch` → `data/<name>-patch.wad` | The compiled blocks of the level's rows, stamped with `vz.wad`'s `CSUM` row. |
+| `stream_copy` `data/vz.wad` → `data/<name>.wad` | A copy of `vz.wad` the deploy step makes, recorded with the size and sha256 of the file the build read. The level's assets win over it; everything else resolves from it. |
+| `game_folder` → `DLC/<name>/Data/Audios/<file>` | One per `streams` entry: the level's own folder, never the game's `data/Audios`. |
+
+`vz.wad` itself is not changed. The engine mounts no `vz-patch.wad` in a level, so `qm link`
+compiles each level's whole patch for the installed set: `vz.wad`'s scripts blocks are read with
+the level's assets in place of their twins, the set's scripts, effects and templates are linked into
+them, and qm's hooks are spliced onto the level's own master script `<name>` rather than onto `vz`'s.
+The link fails, naming the hook, when the master does not define a function a hook wraps or returns
+from its top level.
+
+The build needs the game stack and refuses, listing each one:
+
+- rows that hold no script `<name>` and no layer `<name>_base` — the two assets the level bootstrap
+  loads first;
+- a script a script's `DEPS` names, or a texture a model's `MTRL` names, that neither the rows nor
+  the game stack holds;
+- a pixel shader a material names, or a vertex shader a model's group or a terrain draw names, that
+  retail does not register;
+- a streamed wavebank with no file in `streams`, a file whose stem is no streamed wavebank's entry,
+  and a stream the game ships (`music.pws`, `ambience.pws`, `vo_stream.<language>.pws`).
+
+What Lua asks for by a name it computes is not visible to the build. Two Shipments adding the same
+level name conflict.
+
+| field | required | meaning |
+|---|---|---|
+| `name` | yes | The name the game boots it by: its master script and its `<name>_base` layer. A lowercase `[a-z0-9_]` token, not the name of a WAD the game ships (`vz`, `shell`, `loading`, `english`, `french`, `german`, `italian`, `spanish`, `japanese`, `russian`). |
+| `display` | yes | The label a level selector shows. Recorded in the placement; not written into the WAD. |
+| `streams` | no | `src/`-relative `.pws` files, one per streamed wavebank of the level, each named for that wavebank's entry. Default none. |
+| `from` | no | The `id` of a [fetch_package](#fetch_package) whose conversion is the whole level: every asset it carries becomes a `level_asset` row of this level and its streams the level's streams, at build. With it, `streams` is empty and no `level_asset` row of the level is written by hand. |
+
+```yaml
+- kind: add_level
+  name: dlc01
+  display: Blow It Up Again
+  streams:
+    - src/level/Audios/dlctest_streaming.pws
+```
+
+**Lint:** `M0311` (error) — `name` is not a lowercase token or is a shipped WAD's name, or a
+`streams` file is not a `.pws` or is a stream the game ships. `M0316` (error) — a `from` that names
+no `fetch_package` of the Shipment, a `from` with `streams`, or a `from` with hand-written
+`level_asset` rows.
+
+**When:** shipping a level of its own — a ported DLC level, or one built from extracted assets.
+
+---
+
+## level_asset
+
+**Data.** One asset of an [add_level](#add_level) of this Shipment, or of the main campaign
+(`level: vz`), as the PC container form of its type. Its bytes are carried as written, so any type
+the engine loads can be carried; nothing is re-encoded.
+
+**Rungs.** `rungs` is the asset's LOD chain, coarsest first. Each rung names the block it streams
+in by its path stem, and the stem's `_P00N` is the rung: rung *i* must be in a `_P00<i>` block, so a
+chain starts at `_P000` and has no gap. Every asset naming one block ships in that block, as
+`blocks\<level>\<stem>.block`; the build writes each rung's chunk table word (the bytes of the rungs
+before it) and the asset's ASET row in the block of its first rung. A block may not hold one name and
+type twice.
+
+**Rows of an `add_level`** reach only that level, so they may use a name the base game also uses;
+Venezuela keeps its own. They compile with their `add_level`.
+
+**Rows of `level: vz`** need no `add_level`. The asset ships in the Shipment's overlay with its own
+ASET row, its blocks numbered after the overlay's other blocks. It only adds: the build refuses,
+listing each one, an asset whose name and type `vz.wad` holds, a script, texture or shader reference
+that neither the Shipment's `level: vz` rows nor the game resolves, and a streamed wavebank that no
+[load_sound](Kinds-Audio#load_sound) of the Shipment opens a stream for. A row whose block `vz.wad` already has
+ships only through `qm link`, which adds it to its own copy of that block; a standalone `qm build`
+logs that it leaves it out. Two Shipments adding one `level: vz` asset conflict.
+
+**The worldentity row.** A `level: vz` row of `type: world_entity_data` ships no container. It lists
+`templates` of its container to append to the game's worldentity, each under the key it has in the
+container, so the links between the listed templates stay as the container wrote them; `edits` sets
+fields of listed templates first, by template name, then class, then field, with values as the
+[template form](Kinds-Shaders-and-FX#the-template-form) writes them. The container may be a console
+level's compact one; it is read by the class layouts of `vz.wad`. The build and the link refuse,
+listing each one: a template name the container has no template of, or more than one; a key the
+game's worldentity or another Shipment's added template already uses; a template key that a record
+of a listed template holds, that is not listed, and that the game does not hold under the same
+name; an edit of a class the template holds no record of or more than one record of, or of a field
+that record lacks. Each listed template is a key across the set, shared with
+[add_fx](Kinds-Shaders-and-FX#add_fx)'s template names.
+
+| field | required | meaning |
+|---|---|---|
+| `level` | yes | The `add_level` of this Shipment it belongs to, or `vz`. |
+| `type` | yes | The asset type, as the WAD's type table names it: `model`, `texture`, `script`, `world_entity_data`, … |
+| `name` | yes | The asset name, or a bare `0xHHHHHHHH` hash. |
+| `rungs` | yes, unless `from` | The LOD chain, coarsest first, each `{ block, file }` (below). At least one. |
+| `from` | no | The `id` of a [fetch_package](#fetch_package) whose conversion holds the asset: its rungs are that asset's rungs in the conversion, at build. With it, `rungs` is absent. |
+| `templates` | `level: vz` worldentity: yes; otherwise absent | The template names to append. |
+| `edits` | no | With `templates`: template name → class → field → value. |
+
+Each rung — closed to other fields:
+
+| field | required | meaning |
+|---|---|---|
+| `block` | yes | The block's path stem, one ASCII path component ending `_P00N_Qn`: `c30457-c20204_P001_Q2`. |
+| `file` | yes | `src/`-relative chunk, in PC form. |
+
+```yaml
+- kind: level_asset
+  level: dlc01
+  type: model
+  name: "0x86EDD514"
+  rungs:
+    - { block: dlc_al_veh_tank_m1a3_P000_Q3, file: src/level/model/0x86EDD514.0.ucfx }
+    - { block: dlc_al_veh_tank_m1a3_P001_Q2, file: src/level/model/0x86EDD514.1.ucfx }
+
+- kind: level_asset
+  level: vz
+  type: world_entity_data
+  name: "0x50075B3B"
+  rungs: [{ block: resident_P000_Q3, file: src/level/world_entity_data/0x50075B3B.0.ucfx }]
+  templates:
+    - DLC_M1A3
+    - Vehicle Seat (DLC M1A3) (Driver)
+```
+
+An `edits` map has the shape `<template name>: { <class>: { <field>: <value> } }`; a field is a name
+or a quoted `"0xHHHHHHHH"`.
+
+**Lint:** `M0311` (error) — a `level` this Shipment does not add and that is not `vz`; a `type` the
+type table does not name; no rungs and no `from`; a rung `block` that is not one path component ending `_P00N_Qn`,
+or whose rung is not its place in the chain; a `level: vz` worldentity row without `templates`;
+`templates` on any other row; a worldentity row of more than one rung; an empty template name or one
+template named twice; `edits` of a template `templates` does not list. With the game, the
+worldentity row's template refusals above are `M0311` as well; the other `level: vz` refusals are
+build errors. `M0316` (error) — both `rungs` and `from`, or a `from` that names no `fetch_package`
+of the Shipment.
+
+**When:** carrying the assets of an [add_level](#add_level), or adding an asset or vehicle templates
+to the main campaign from a container you already have in PC form.
+
+---
+
+## fetch_package
+
+**Data, never shipped.** A package the player's machine downloads and converts at build. A `from:`
+on an [add_level](#add_level) or a [level_asset](#level_asset) names it by `id`. Before build,
+preflight and link see the Shipment, qm checks the row, fetches the file into its cache, checks its
+size and sha256, converts it against the player's `vz.wad`, and rewrites every `from:` row into the
+rows the conversion produced. A size or sha256 mismatch fails the build.
+
+The cache is `QM_CACHE_DIR` when set, else the per-user cache folder (`%LOCALAPPDATA%` on Windows,
+`~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` elsewhere). It holds the downloaded
+file under its sha256 and each conversion keyed by qm's version, the package's sha256 and the
+`vz.wad`'s sha256. `--package <id>=<path>` gives a local copy instead of downloading it; the copy is
+checked against `size` and `sha256` like a download.
+
+| field | required | meaning |
+|---|---|---|
+| `id` | yes | What `from:` names: a lowercase `[a-z0-9_]` token, unique in the Shipment. |
+| `format` | yes | The converter that reads it. `ps3_dlc_pkg`: a PS3 PSN `.pkg` of a Mercenaries 2 DLC, converted by `dlc_port`. |
+| `url` | yes | Where it is downloaded from: `http://` or `https://`, with a host. |
+| `sha256` | yes | The file's sha256, 64 lowercase hex digits. |
+| `size` | yes | The file's size in bytes, not zero. |
+
+```yaml
+- kind: fetch_package
+  id: dlc01
+  format: ps3_dlc_pkg
+  url: https://example.com/dlc01.pkg
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  size: 123456789
+
+- kind: add_level
+  name: dlc01
+  display: Blow It Up Again
+  from: dlc01
+```
+
+**Lint:** `M0316` (error) — an `id` that is not a lowercase token or is repeated, a `url` that is not
+an `http(s)://` URL with a host, a `sha256` that is not 64 lowercase hex digits, a zero `size`, or a
+package no `from:` names. Lint never touches the network.
+
+**When:** a level or asset whose bytes the Shipment may not carry, converted from a file the player
+downloads.
+
+---
+
 ## See also
 
 - [Contribution-Kinds](Contribution-Kinds) — every kind, by family
 - [Kinds-Script](Kinds-Script) — the Lua kinds, and what linking needs
 - [Kinds-Models-and-Textures](Kinds-Models-and-Textures) — `add_texture` for a stand-in's texture, and the model kinds
+- [Kinds-Shaders-and-FX](Kinds-Shaders-and-FX) — the template form a `level_asset`'s `edits` values follow
+- [Kinds-Audio](Kinds-Audio) — `load_sound`, which opens a `level: vz` streamed wavebank's stream
 - [Shipment-Authoring](Shipment-Authoring) — the manifest and `src/` around these contributions
 - [Quartermaster-Workflow](Quartermaster-Workflow) — building, linking, and the exit-code contract
 - [mercs2_quartermaster](mercs2_quartermaster) — the crate that owns the format
