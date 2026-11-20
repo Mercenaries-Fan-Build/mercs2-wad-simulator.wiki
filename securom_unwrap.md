@@ -21,7 +21,7 @@ This is a preservation tool for a legally-owned copy. It **does not decrypt anyt
 
 This is a **Porting & Extraction** tool, sitting alongside [dlc_port](dlc_port), [havok_extract](havok_extract), and [destruction_extract](destruction_extract). Where those extract game *content*, `securom_unwrap` normalizes the game *executable* so the game can run without the SecuROM loader in the way. Its `Pe` type is also a general read-only PE32 header view other tools can use.
 
-It depends on nothing in the workspace (`clap` only). It is marked `publish = false` — excluded from the crates.io release set; it ships as a binary on the GitHub release.
+It depends on nothing in the workspace (`clap` only). It is a publishable workspace member: its `Cargo.toml` sets no `publish = false` and carries the workspace `license` / `repository`, and the workspace registers it in `[workspace.dependencies]` as `securom_unwrap = { path = …, version = "0.1.0" }`. Its binary is also in the asset list of every target the code repo's `.github/workflows/release.yml` publishes.
 
 ## Usage
 
