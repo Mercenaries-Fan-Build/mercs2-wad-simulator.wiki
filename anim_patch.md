@@ -28,10 +28,9 @@ Part of **Diagnostics & Analysis**: like [mercs2_probe](mercs2_probe) and [mercs
 ## Usage
 
 ```
-anim_patch [--wad <PATH>] [-o|--out <PATH>]
+anim_patch [--wad <PATH>] [-o|--out <PATH> | --deploy]
            [--anim-name <SUBSTR> | --block-index <N> | --clip <HEX>]
            (--roundtrip | --freeze | --replace-clip <HEX> --replace-file <PATH> | --assetcc <AssetCc2.exe> | --list | --dump <PATH>)
-           [--deploy]
 ```
 
 | Flag | Meaning |
@@ -45,7 +44,7 @@ anim_patch [--wad <PATH>] [-o|--out <PATH>]
 | `--freeze` | Zero every clip's dynamic wavelet coefficient data (static / near-bind pose). |
 | `--replace-clip <HEX>` + `--replace-file <PATH>` | Splice the external Havok packfile into the region of the clip with this hash. Given together. |
 | `--assetcc <PATH>` | Round-trip every clip through this `AssetCc2.exe` (`--xml`, then `--strip --rules4101` native LE) and splice each back. |
-| `--deploy` | Write to the game's `data/vz-patch.wad` instead of the default output. |
+| `--deploy` | Write to the discovered install's `data/vz-patch.wad` instead of the default output. Refused together with `--out`. |
 | `--list` | Print the selected block's clips (`clip[i] 0xHASH @0xOFFSET`) and exit. |
 | `--dump <PATH>` | Write the selected block's decompressed bytes and exit. |
 
@@ -97,7 +96,7 @@ cargo run -p anim_patch -- --clip 0x24F8C8E6 --list
 
 ### Game discovery
 
-The source `vz.wad` (when `--wad` is absent) and the `--deploy` target resolve from, in order: `$MERCS2_GAME_DIR`, `$VZ_WAD`, then the EA Games registry key `HKLM\SOFTWARE\WOW6432Node\EA Games\Mercenaries 2 World in Flames` → `Install Dir`. Both env vars accept the install root, its `data` folder, or a WAD file inside it and normalise to the root, so `vz.wad` and `vz-patch.wad` always come from the **same** install. The registry lookup is Windows-only. With `--deploy`, an explicit `--out` takes precedence over the discovered path; if neither resolves, the run fails.
+The source `vz.wad` (when `--wad` is absent) and the `--deploy` target resolve from, in order: `$MERCS2_GAME_DIR`, `$VZ_WAD`, then the EA Games registry key `HKLM\SOFTWARE\WOW6432Node\EA Games\Mercenaries 2 World in Flames` → `Install Dir`. Both env vars accept the install root, its `data` folder, or a WAD file inside it and normalise to the root, so `vz.wad` and `vz-patch.wad` always come from the **same** install. The registry lookup is Windows-only. `--deploy` writes only to the discovered install: when none of the three resolves, the run fails (`set MERCS2_GAME_DIR or VZ_WAD, or drop --deploy and pass --out`). `--deploy` and `--out` name two different destinations, so clap refuses the pair at parse time (`conflicts_with = "out"`) before anything is read; use `--out` for any path other than the install's.
 
 ## Key concepts / gotchas
 
@@ -110,6 +109,7 @@ The source `vz.wad` (when `--wad` is absent) and the `--deploy` target resolve f
 - **`--assetcc` skips clips AssetCc2 does not round-trip.** A clip whose `--xml` or native output file does not appear, or whose output does not fit its region, is counted as skipped; if no clip round-trips, the run fails. Scratch files go to the system temp dir (`anim_assetcc_batch`).
 - **Every pack path re-decompresses what it just compressed and asserts equality before writing.** `sges` is lossless, so a mismatch means the pipeline is broken, not the data. `--roundtrip` additionally asserts the working bytes equal the original (nothing was changed).
 - **ASET entries are preserved verbatim.** The block is repacked with its exact `path_string` and *all* of its ASET entries; each row passes the original low 16 bits of `packed_block_ref` because `build_patch_wad_multi` re-derives the block index into the high bits from the block's position. The packed page count is `(decompressed_len + 0x7FFF) / 0x8000`.
+- **The CSUM row's value is the source WAD's; its `meta` is computed.** `write_wad` passes the source `CSUM` value to `build_patch_wad_multi`, which sets `meta` to the block's entry count (`patch_wad::csum_meta_for`) — the value the engine sizes its block-entry install ring from.
 
 ## See also
 
