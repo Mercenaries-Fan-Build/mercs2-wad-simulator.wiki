@@ -613,16 +613,16 @@ checked against `size` and `sha256` like a download.
 
 ```yaml
 - kind: fetch_package
-  id: dlc01
+  id: biua_ps3
   format: ps3_dlc_pkg
-  url: https://example.com/dlc01.pkg
-  sha256: 0000000000000000000000000000000000000000000000000000000000000000
-  size: 123456789
+  url: http://zeus.dl.playstation.net/cdn/UP0006/BLUS30056_00/1ntHdj11R8gYK1qjpRcpRGHI3bEQBhL6i616GVXFV8bh78m4U6iSVyAiYJ4q9RNv6JnuURsk8CN8WWTLSdJU9cT631f4tHSHg7XBs.pkg
+  sha256: d62081de1b9efbc484766fb586adba04b03edd5f8571ed03cf6e722bd70263e4
+  size: 407578320
 
 - kind: add_level
   name: dlc01
   display: Blow It Up Again
-  from: dlc01
+  from: biua_ps3
 ```
 
 **Lint:** `M0316` (error) — an `id` that is not a lowercase token or is repeated, a `url` that is not
