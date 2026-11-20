@@ -42,7 +42,7 @@ Confirm it runs, and list what it knows:
 
 ```bash
 qm --version
-qm kinds    # every contribution kind this qm reads — the authoritative list
+qm kinds    # the contribution kinds this qm lists
 qm rules    # every rule: what is checked, what is known-but-unchecked, and where each is documented
 ```
 
@@ -67,10 +67,10 @@ manifest format, `2`, and refuses anything else with exit 2:
 error: …: manifest declares format 1, but the only manifest format is 2 — refusing to guess. Write `format: 2`.
 ```
 
-The template's `manifest.yaml` declares `format: 1`, and its lint workflow pins
-`QM_VERSION: v0.10.3`. With a current `qm`, set `format: 2` in the manifest (the
-template's root Shipment then lints clean) and bump `QM_VERSION` in
-`.github/workflows/lint.yml` to the release you use.
+The template's `manifest.yaml` declares `format: 2`. Its lint workflow,
+`.github/workflows/lint.yml`, pins the `qm` release it checks against in
+`QM_VERSION` and verifies the downloaded `qm-linux-x86_64` against the sha256
+GitHub records for that release asset; set `QM_VERSION` to the release you use.
 
 The CI matters more than it looks. `qm lint` is **hermetic** — it needs only the
 manifest text and the Shipment directory, no game install and no network — which
@@ -121,7 +121,7 @@ but unusable stops the build with exit 2. Shader kinds (`add_shader`,
 game's original `shader3.bin` and `shader3Low.bin`.
 
 `qm build` lints first as a **gate** (a finding at Error or above stops the
-build with exit 1), lowers each contribution, assembles the WAD, and lints the
+build with exit 1), lowers each contribution, assembles the WAD, and checks the
 assembled bytes again before writing them — a WAD that would hang the game never
 reaches the disk.
 
@@ -140,21 +140,24 @@ _build/build.log           the build's log
 whole mod: mount it on top of the retail stack and it takes effect, leaving
 everything else pristine. Some kinds write more: code-layer kinds (`native_hook`,
 `place_file`, `add_runtime_dll`) write their files into the output directory at the
-same relative path they take in the game folder, `add_language` writes a new
-`data/<language>.wad`, and content aimed at `shell.wad` or a language WAD goes
-into patch WADs (`<name>.shell-patch.wad`, `language_patch/<language>.wad`) for the
-deploy step to merge. Every one of them is recorded in `placement.json` with its
-sha256, which is what lets a deploy be undone.
+same relative path they take in the game folder, `add_language` writes
+`data/<language>.wad`, `add_level` writes `data/<level>-patch.wad` (mounted above a
+copy of `vz.wad` the deploy step makes), and content aimed at `shell.wad` or a
+language WAD goes into patch WADs (`<name>.shell-patch.wad`,
+`language_patch/<language>.wad`) for the deploy step to merge. Every one of them is
+recorded in `placement.json` with its sha256, which is what lets a deploy be undone.
 
-## One thing `qm build` deliberately does not finish: scripts
+## One thing `qm build` deliberately does not finish: the installed set
 
 A single `qm build` produces an overlay that is valid **standalone**. But Lua is
 special: scripts load from a *block*, not per file, so two script-touching mods
 that each ship their own copy of that block would silently annihilate each other
-(the WAD stack is last-mounted-wins). Reconciling every installed Shipment's Lua
-into one WAD, mounted last, is a separate step — `qm preflight` over the installed
-set, then `qm link` — run by the deploy step that installs Shipments, not by you
-during authoring.
+(the WAD stack is last-mounted-wins). The same holds for string tables, sound
+banks, effects and the wardrobe. Reconciling every installed Shipment into one
+WAD, mounted last, is a separate step — `qm preflight` over the installed set,
+then `qm link` — run by the deploy step that installs Shipments, not by you
+during authoring. `qm link` is also where qm's lifecycle hooks are spliced onto
+the game's scripts and where an `add_script` library's `load:` takes effect.
 The full story is in [Quartermaster-Workflow](Quartermaster-Workflow#the-deploy-story).
 
 ## Next steps
