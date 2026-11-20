@@ -478,7 +478,10 @@ level name conflict.
 | field | required | meaning |
 |---|---|---|
 | `name` | yes | The name the game boots it by: its master script and its `<name>_base` layer. A lowercase `[a-z0-9_]` token, not the name of a WAD the game ships (`vz`, `shell`, `loading`, `english`, `french`, `german`, `italian`, `spanish`, `japanese`, `russian`). |
-| `display` | yes | The label a level selector shows. Recorded in the placement; not written into the WAD. |
+| `display` | yes | The map name on the Extras page. Recorded in the placement; not written into the WAD. |
+| `mission` | no | The line under the map name on the Extras page, literal text. Omitted, an empty line. |
+| `details` | no | The description on the Extras page, literal text. Omitted, an empty line. |
+| `date` | no | `YYYY-MM-DD`: the date the Extras page shows (`month/day/year`) and sorts by. Omitted, the page shows `//`. |
 | `streams` | no | `src/`-relative `.pws` files, one per streamed wavebank of the level, each named for that wavebank's entry. Default none. |
 | `from` | no | The `id` of a [fetch_package](#fetch_package) whose conversion is the whole level: every asset it carries becomes a `level_asset` row of this level and its streams the level's streams, at build. With it, `streams` is empty and no `level_asset` row of the level is written by hand. |
 
@@ -486,12 +489,29 @@ level name conflict.
 - kind: add_level
   name: dlc01
   display: Blow It Up Again
+  mission: Blow It Up Again Pack
+  details: Blow it up again with four new explosive missions!
+  date: 2008-11-25
   streams:
     - src/level/Audios/dlctest_streaming.pws
 ```
 
-**Lint:** `M0311` (error) — `name` is not a lowercase token or is a shipped WAD's name, or a
-`streams` file is not a `.pws` or is a stream the game ships. `M0316` (error) — a `from` that names
+**The Extras page.** Extras ▸ Downloadable Content lists every installed level; picking one, then a
+hero, starts it. `qm link` does this for the set, and a Shipment writes nothing for it:
+
+- The page shows `display`, `date`, `mission` and `details`, and sorts the list itself (SHELL's
+  `sortDLCbyDate` / `sortDLCbyName`), four entries to a screen.
+- `qm link` edits the game's own `SHELL` movie, read from `shell.wad`, so the page is reachable on
+  PC and its hero pick starts the level. The edit is qm's `data/shell_extras.tsv`; a `SHELL` that is
+  not retail's fails the link. The edited `SHELL` ships in the shell patch, so an
+  [add_movie](Kinds-UI-and-Movies#add_movie) or [add_ui](Kinds-UI-and-Movies#add_ui) of `SHELL`
+  beside a level is refused.
+- qm's front-end loader adds the entries when the page opens and starts the level chosen. A name it
+  did not list fails, naming it.
+
+**Lint:** `M0311` (error) — `name` is not a lowercase token or is a shipped WAD's name, a
+`streams` file is not a `.pws` or is a stream the game ships, or `date` is not a `YYYY-MM-DD`
+calendar date. `M0316` (error) — a `from` that names
 no `fetch_package` of the Shipment, a `from` with `streams`, or a `from` with hand-written
 `level_asset` rows.
 
