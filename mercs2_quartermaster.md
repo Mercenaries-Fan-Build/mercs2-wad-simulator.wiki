@@ -3,13 +3,14 @@
 The **Shipment** format for Mercenaries 2 mods, plus the linter, builder and linker that read it — and
 the `qm` CLI that runs them.
 
-**Kind:** library + binary (`qm`) · version 5.0.0
+**Kind:** library + binary (`qm`) · version 7.1.1
 
-Key dependencies: [mercs2_formats](mercs2_formats) (WAD/ASET/codec layer), [mercs2_luac](mercs2_luac)
-(the Lua 5.1 compiler the script linker uses), [wad_simulator](wad_simulator) (the texture-size
-predicate behind M0003), [mercs2_audio](mercs2_audio) (bank encoding, decode/encode side only — no
-device output), `clap`, `semver`, `sha2`, `png`, and `serde` with `serde_norway` / `serde_json` /
-`toml` for the one-model-three-formats read path.
+Key dependencies: [mercs2_formats](mercs2_formats) (WAD/ASET/codec layer, and the `load_plan` types the
+load plan is written in), [mercs2_luac](mercs2_luac) (the Lua 5.1 compiler the script linker uses),
+[wad_simulator](wad_simulator) (the texture-size predicate behind M0003), [mercs2_audio](mercs2_audio)
+(bank encoding, decode/encode side only — no device output), [dlc_port](dlc_port) (the
+`fetch_package` conversion), `ureq` and `url` (its download), `clap`, `semver`, `sha2`, `png`, and
+`serde` with `serde_norway` / `serde_json` / `toml` for the one-model-three-formats read path.
 
 ## What it is / why it exists
 
@@ -38,13 +39,17 @@ as a clean bill of health, which is worse than no linter.
 The authoring hub of the [wad_simulator](wad_simulator) toolset — the crate a mod author interacts
 with, through `qm` or through a GUI that drives it.
 
-- **Depends on** [mercs2_formats](mercs2_formats) for every WAD/ASET/codec operation,
-  [mercs2_luac](mercs2_luac) to compile linked Lua, [wad_simulator](wad_simulator) for M0003's
-  predicate, and [mercs2_audio](mercs2_audio) to encode and fork sound banks. It takes the game stack
-  and the decompiled Lua corpus as **paths**, never as crate dependencies, to stay headless.
+- **Depends on** [mercs2_formats](mercs2_formats) for every WAD/ASET/codec operation and for the
+  `load-plan.json` types (`mercs2_formats::load_plan`, so a program that reads a plan parses the one
+  definition `qm` writes), [mercs2_luac](mercs2_luac) to compile linked Lua,
+  [wad_simulator](wad_simulator) for M0003's predicate, and [mercs2_audio](mercs2_audio) to encode and
+  fork sound banks. It takes the game stack and the decompiled Lua corpus as **paths**, never as crate
+  dependencies, to stay headless.
 - **Is depended on by** [mercs2_workshop](mercs2_workshop), whose Quartermaster dock is its UI front
-  end, and by [mercs2_engine](mercs2_engine) as a dev-dependency only (`tests/one_lua.rs` links it
-  beside the script host to prove the two Lua consumers coexist). Modkit drives `qm` through the
+  end; by [mercs2_probe](mercs2_probe), whose `qm_cycle_gate` links a live gate's Lua with qm's own
+  link and WAD writer and whose `template_form` prints templates as qm's template form; and by
+  [mercs2_engine](mercs2_engine) as a dev-dependency only (`tests/one_lua.rs` links it beside the
+  script host to prove the two Lua consumers coexist). Modkit drives `qm` through the
   `load-request.json` / `load-plan.json` contract.
 - Native mods share the [mercs2_mod_runtime](mercs2_mod_runtime) (`m2-sdk.dll`), which a Shipment
   depends on through `load.requires`.
@@ -56,19 +61,19 @@ For the format see [Shipment-Authoring](Shipment-Authoring) and
 ## Usage — the `qm` CLI
 
 Prebuilt `qm` binaries are attached to each release, so nothing here needs a Rust toolchain; Modkit
-manages its own copy. From source: `cargo build --release -p mercs2_quartermaster` (the crate's only
-binary is `qm`).
+manages its own copy. From source: `cargo build --release -p mercs2_quartermaster --bin qm` (the
+crate's only binary is `qm`).
 
 ```
-qm lint [DIR] [--with-game] [--game DIR] [--names FILE] [--report FILE] [--original-data DIR]
-qm check-range --report FILE -- RANGE...
-qm manifest-info FILE
-qm compile-lua FILE... [--chunk-name NAME] [--out-dir DIR]
-qm build [DIR] [--game DIR] [--out DIR] [--corpus DIR | --workshop-data DIR]
+qm lint [SHIPMENT] [--with-game] [--game DIR] [--names FILE] [--report FILE] [--original-data DIR]
+qm check-range --report FILE [RANGES]...
+qm manifest-info MANIFEST
+qm compile-lua FILES... [--chunk-name NAME] [--out-dir DIR]
+qm build [SHIPMENT] [--game DIR] [--out DIR] [--corpus DIR] [--workshop-data DIR]
          [--names FILE] [--original-data DIR]
-qm preflight (DIR... | --request FILE) --out DIR [--game PATH]
-qm link (DIR... | --request FILE) --out DIR [--game PATH] [--corpus DIR | --workshop-data DIR]
-        [--original-data DIR]
+qm preflight [SHIPMENTS]... [--request FILE] --out DIR [--game PATH]
+qm link [SHIPMENTS]... [--request FILE] --out DIR [--game PATH] [--corpus DIR]
+        [--workshop-data DIR] [--original-data DIR]
 qm extract-states TARGET [--game DIR] [--names FILE]
 qm extract-world LAYER [--game DIR] [--names FILE]
 qm extract-tiny MODEL --out DIR [--game DIR] [--names FILE]
@@ -76,27 +81,31 @@ qm rules
 qm kinds [--json]
 ```
 
+`SHIPMENT` defaults to `.`. `preflight` and `link` take either Shipment directories or `--request`,
+never both. Put `check-range`'s ranges after `--` so none is read as an option.
+
 | subcommand | what it does | needs the game |
 |---|---|---|
 | `lint` | Check a Shipment. Hermetic; `--with-game` also runs the rules that need the retail WADs. `--report` writes the findings as `lint-report.json`. | no (`--with-game`: yes) |
 | `check-range` | Check semver ranges with the grammar qm applies to manifest ranges (M0172); writes `range-report.json`. | no |
-| `manifest-info` | Print `{"name": …, "version": …}` for one manifest file, after parsing and validating it. | no |
+| `manifest-info` | Print `{"name":…,"version":…}` for one manifest file, after parsing and validating it. | no |
 | `compile-lua` | Compile `.lua` files with the game's Lua compiler under a bare chunk name and check each chunk's LuaQ header; prints `ok <file> <bytes> <sha256>`. | no |
 | `build` | Lint as a gate, lower every contribution, assemble the overlay WAD, self-check it, write it. Output defaults to `<shipment>/_build`. | yes |
-| `preflight` | Check a set of Shipments — requirements, versions, conflicts, superseded files, load order — and write `load-plan.json`. Opens no WAD. | only for `supersedes` |
-| `link` | Compute the set's load plan, then link the set's scripts, string tables, sound banks, effects, templates and sprites into one WAD mounted last. | yes |
+| `preflight` | Check a set of Shipments — requirements, versions, conflicts, superseded files, load order — and write `load-plan.json`. Links nothing. | yes |
+| `link` | Compute the set's load plan, then link the set's scripts, qm's hooks and loaders, string tables, sound banks, effects, templates, sprites and level patches into one WAD mounted last. | yes |
 | `extract-states` | Dump a destructible's state machine as an editable `states:` file. | yes |
 | `extract-world` | Dump a placement layer's entities as an editable `edit_world` file. | yes |
 | `extract-tiny` | Take a TINY stand-in apart into an `add_tiny_geometry` contribution and its `.glb`. | yes |
 | `rules` | Every rule: hermetic, game-gated, artifact checks, and known-but-unchecked. | no |
-| `kinds` | Every contribution kind this `qm` reads; `--json` prints `{"format":2,"kinds":[...]}`. | no |
+| `kinds` | The contribution kinds in `Contribution::ALL_KINDS`, one per line; `--json` prints `{"format":2,"kinds":[...]}`. | no |
 
 `--game` takes `vz.wad`, the install root, or its `data` folder; without it the host's install is
-discovered. Script-touching builds and every link need the decompiled Lua corpus: `--corpus DIR`, or
-`--workshop-data DIR` / `$MERCS2_WORKSHOP_DATA` naming a reference bundle whose `lua/` subtree is the
-corpus. There is no fallback to a build-machine path. The shader kinds read the original
-`shader3.bin` / `shader3Low.bin` only from `--original-data DIR`, which is required when a Shipment
-has one.
+discovered. The game folder is the parent of the `data` directory holding `vz.wad`, and a `vz.wad`
+outside a directory named `data` is refused. Script-touching builds and every link need the
+decompiled Lua corpus: `--corpus DIR`, or `--workshop-data DIR` / `$MERCS2_WORKSHOP_DATA` naming a
+reference bundle whose `lua/` subtree is the corpus. There is no fallback to a build-machine path. The
+shader kinds read the original `shader3.bin` / `shader3Low.bin` only from `--original-data DIR`,
+which is required when a Shipment has one.
 
 ```sh
 qm lint ./my-shipment                                      # CI: no game, no network
@@ -115,10 +124,11 @@ qm link ./mods/* --out ./link --corpus ./corpus/lua        # the whole installed
 
 `1` and `2` are distinct on purpose: CI must tell "this Shipment is wrong" from "this runner has no
 game install". Manifest validation (format, slug, reserved name M0211, ranges M0172, self-reference
-M0173, unknown fields, removed kinds) is an exit-`2` condition of `qm lint`, not a finding. `build` exits `1` for a lint block, an artifact self-check failure, or a superseded
-file still present; `link` exits `1` when the load plan is not ok (and links nothing) or the artifact
-check fails. `manifest-info`, the extractors, `rules` and `kinds` never exit `1`. Findings print
-worst-first to stderr, keeping stdout pipeable. The full per-command contract is in
+M0173, unknown fields, removed kinds) is an exit-`2` condition of `qm lint`, not a finding. `build`
+exits `1` for a lint block, an artifact self-check failure, or a superseded file still present; `link`
+exits `1` when the load plan is not ok (and links nothing) or the artifact check fails. `manifest-info`,
+the extractors, `rules` and `kinds` never exit `1`. Findings print worst-first to stderr, keeping stdout
+pipeable. The full per-command contract is in
 [Quartermaster-Workflow](Quartermaster-Workflow#the-exit-code-contract).
 
 ### Using it as a library
@@ -145,11 +155,14 @@ type. Other entry points:
   `ReadError::RemovedKind` naming the reason.
 - `to_yaml(&manifest)` and `contribution_yaml(&c)` — YAML is the one format the Quartermaster writes;
   `contribution_yaml` renders one contribution as the block a manifest would embed.
-- `lint::game_checks`, `lint::fx_game_checks`, `lint::shader_game_checks`, `lint::artifact_checks`
-  — the game-gated and artifact stages.
+- `lint::game_checks`, `lint::fx_game_checks`, `lint::placement_game_checks`,
+  `lint::shader_game_checks`, `lint::artifact_checks` — the game-gated and artifact stages.
+- `build::verify_emitted(&wad, &keys)` — the artifact self-check every written WAD passes: the
+  CSUM meta check, `artifact_checks` and the shader-key checks, run on the bytes read back.
 - `build::link_installed(&[PlanInput], &mut GameStack, corpus, out_dir, original_data)` — the
   cross-Shipment link behind `qm link`.
-- `compat::plan(&[PlanInput], Producer, game_root)` — the load plan behind `qm preflight`.
+- `compat::plan(&[PlanInput], Producer, game_root: &Path)` — the load plan behind `qm preflight`. The
+  game root is required: the plan reads the link's blocks from its WADs.
 - `claims`, `conflicts`, `self_conflicts`, `unsatisfied_reads`, `merge_class` — the blast-radius
   computation the conflict system runs.
 - `Contribution::ALL_KINDS` / `Contribution::REMOVED_KINDS`, `FORMAT_VERSION` (2),
@@ -159,19 +172,25 @@ type. Other entry points:
 
 | module | what it holds |
 |---|---|
-| `manifest` | The manifest model — `Manifest`, `Shipment`, `Load`, `Requirement`, `Contribution` and every kind's types — and `validate`. One serde model reads YAML, JSON and TOML. |
+| `manifest` | The manifest model — `Manifest`, `Shipment`, `Load`, `Requirement`, `Contribution` and every kind's types, `LibraryLoad` (`add_script`'s `load:`), `Wearer` — and `validate`. One serde model reads YAML, JSON and TOML. |
 | `discover` | Finding a Shipment on disk: exactly one `manifest.*`, and every source path under the root (lexically, then by canonicalisation to catch outward symlinks). |
 | `lint` | The numbered rules: `RULES` (hermetic), `GAME_RULES`, `ARTIFACT_RULES`, `PENDING`, and the stages that run them. |
 | `blast` | Blast radius: each contribution's claims with an access (read / write) and a merge class, and cross-Shipment conflicts. Unrecognised targets are `Exclusive`. |
-| `compat` | Compatibility across a set: requirements, versions, capabilities, declared and claimed conflicts, superseded files, and the load order. |
-| `plan` | `load-request.json` in, `load-plan.json` out — the machine-readable contract with Modkit — plus `lint-report.json` and `range-report.json`. |
+| `compat` | Compatibility across a set: requirements, versions, capabilities, declared and claimed conflicts, superseded files, outfit levels and chatter (M0263, M0264), and the load order. |
+| `plan` | `load-request.json` in, `load-plan.json` out — the machine-readable contract with Modkit — plus `lint-report.json` and `range-report.json`. The plan's types are re-exported from `mercs2_formats::load_plan`. |
 | `build` | Lint gate → lower → assemble → self-check → write, the `placement.json` record, and `link_installed`. |
 | `link` | The Lua linker: appends concatenated in load order and compiled once, `add_script` / `replace_lua`, and the generated `qm_modloader` / `qm_shell_modloader`. |
-| `game` | The game stack — the retail WADs a build reads, opened from paths it is given. |
+| `hooks` | The lifecycle-hook catalogue, `data/hooks.tsv`: splice, wrap, event and state hooks on retail Lua, each row citing the retail source it rests on. |
+| `loader` | The Lua qm splices onto each hook host: the `_G._QM` dispatcher, the error policy, the `dynamic_import` library loader, and one wrapper per wrapped function. |
+| `imports` | The link's import checks over the compiled DEPS: M0209 (a dependency nothing provides), M0313 (an `add_script` nothing that runs reaches), M0314 (the engine's load order), and M0315's `pcall(import(...))` scan. |
+| `outfits` | The wardrobe lists and character map the link generates per level per hero, read from the shipped `wifpmcinterior` and `mrxplayer` bytecode; the chatter sets of `data/chatter_sets.tsv`. |
+| `level` | `add_level` and `level_asset`: a level compiled into `data/<name>-patch.wad` above a deploy-time copy of `vz.wad`, and `level: vz` rows compiled into the overlay. |
+| `package` | `fetch_package`: the download into qm's cache, its size and sha256 check, the conversion against the player's `vz.wad`, and the staging copy whose `from:` rows are rewritten into the converted rows. |
+| `game` | The game stack — the retail WADs a build reads, opened from paths it is given — including a re-emitted block's LOD-rung closure. |
 | `names` | Reverse hash → name, for M0130 and the extractors. |
 | `pe` | The PE header check for `native_hook` plugins and `add_runtime_dll` DLLs (i386, DLL). |
 | `language` | What `add_language` forks besides the string table: fonts, atlases, voice-over tables. |
-| `sound` | `add_sound`, `replace_sound_bank`, `replace_sound_cue` lowered to the bank tables the engine loads. |
+| `sound` | `add_sound`, `load_sound`, `replace_sound_bank`, `replace_sound_cue`, `replace_sound_wave` lowered to the bank tables the engine loads. |
 | `shader` | `replace_shader` / `add_shader`: shader families, store edits, registration checks and the `<shipment>.shaders.h` header. |
 | `shader_import` | `add_model`'s shader import: the vertex and pixel shaders a host group and its materials name. |
 | `effect` | The effect author form: a particle effect declared node by node, lowered to and expressed from the effect container. |
@@ -179,13 +198,16 @@ type. Other entry points:
 | `fx` | The `replace_fx` edits form, target resolution, and the effects / templates / sprites merge `qm build` and `qm link` share. |
 | `sprite` | `add_fx_sprite`: sprites drawn into the free square of the `vfx` atlas, and their `fxdict` records. |
 | `states` | The `states:` schema for `edit_state_machine` — extract, then edit. |
-| `world` | The `edit_world` schema — a layer's entities as editable YAML. |
+| `world` | The `edit_world` schema — a layer's entities as editable YAML — and the `add_placement` / `add_layer` entity file. |
 | `tiny` | `add_tiny_geometry`: the TINY stand-in, its slot plan, and `extract-tiny`'s decomposition. |
+
+The crate ships four data tables under `data/`: `hooks.tsv`, `chatter_sets.tsv`,
+`shader_families.tsv` and `shader_import_rules.tsv`.
 
 ## Contribution kinds
 
-The 36 kinds, their layers, and which page documents each are on
-[Contribution-Kinds](Contribution-Kinds). `qm kinds` prints the authoritative list.
+The kinds, their layers, and which page documents each are on
+[Contribution-Kinds](Contribution-Kinds). `qm kinds` prints `Contribution::ALL_KINDS`.
 
 ## Key concepts / gotchas
 
@@ -198,7 +220,9 @@ that parsed a hash while the conflict system re-hashed it would claim one asset 
 anywhere including CI); the game checks also need the retail WADs; the artifact checks run against
 the WAD *just assembled*, before it is written. That last stage is the only one that can catch a
 defect the lowering introduced, and because it runs before the write, a WAD that would hang the game
-never reaches disk.
+never reaches disk. It also refuses a WAD whose CSUM meta (header `+0x2C`) is below any block's entry
+count: the engine sizes its block-entry install ring from that value, and a block with more entries
+than the ring holds is never installed.
 
 **Composition: two mods shipping the same block silently annihilate each other**, and the engine's
 arbitration rules disagree with one another:
@@ -217,29 +241,47 @@ link` re-emits the set-wide version of each, in load order:
 
 - **Scripts.** Scripts load from a *block*, not per hash. `qm link` composes every Shipment's
   declared appends onto the base script, compiles once, and splices it into its block. `patch_lua`
-  reaches `scripts_vz` (114 content scripts) and the `resident` block (~240 always-loaded framework
-  modules). The resident block is mixed with ~7,000 entries of other types, so the lookup is
-  type-aware, and the republished block carries an ASET row for **every** entry, copied from the base
-  WAD (an asset with no row is the M0004 hang, and the row's `type_id` selects the loader).
+  reaches `scripts_vz` and the `resident` block. The resident block is mixed with entries of other
+  types, so the lookup is type-aware, and the republished block carries an ASET row for **every**
+  entry, copied from the base WAD (an asset with no row is the M0004 hang, and the row's `type_id`
+  selects the loader).
+- **qm's hooks and loaders.** Every link splices qm's hook dispatcher and the hooks of
+  `data/hooks.tsv` onto retail scripts, mods or no mods, and loads `add_script` libraries at the hook
+  their `load:` names. See [Quartermaster-Workflow](Quartermaster-Workflow#qm-link).
+- **Outfits.** `add_outfit` appends nothing; the link generates each hero's wardrobe list and the
+  player script's character map from the installed set.
 - **String tables.** Every Shipment's `edit_stringdb` / `add_stringdb_keys` / `replace_stringdb_text`
   on one table merge into one link-owned table, the later write winning.
-- **Sound banks** a `replace_sound_cue` targets, per carrier (overlay, shell patch, language patch).
+- **Sound banks** a `replace_sound_cue` targets or a `replace_sound_wave` reaches, per carrier
+  (overlay, shell patch, language patch).
 - **Effects, templates and sprites** — the one effects block, the `worldentity`, the `fxdict` and the
   `vfx` atlas.
 - **Shader stores** — every Shipment's shader edits applied to the originals in load order.
+- **Level patches** — each `add_level` level's `data/<level>-patch.wad`, linked against what the level
+  runs.
 
 The load plan's `link_block_paths` names every block the link re-emits, so a deploy step drops the
 per-Shipment copies of exactly those.
 
+**A re-emitted block keeps its LOD chains.** A row of a re-emitted base block can name other base
+blocks as its `_P001`..`_P003` rungs (vz resident's PMC-courtyard textures name
+`resident-pmcoutpost_fountain_P001`..`_P003`). `build::script_patch_blocks` ships those blocks with
+it, each with its `source_block_index`, so the WAD writer re-points the rungs rather than sentinelling
+them; a row naming a rung that is not carried, or re-emitted blocks from two different WADs of the
+stack, refuse the build or the link. The plan's `link_block_paths` lists the carried rung blocks
+(`build::linked_rung_paths`), read from the game's `vz.wad` and `shell.wad` — which is why every plan
+needs the game folder.
+
 **The load order comes from `requires`.** A Shipment loads after the Shipments it requires; the
 request order (the installer's list) breaks every tie; a cycle is M0174 and leaves no order. The
-same order decides append concatenation, which string write wins, `add_script` mint order and the
-`qm_modloader` bake.
+same order decides append concatenation, which string write wins, `add_script` mint order, library
+load order within a hook, the order of added outfits, and the `qm_modloader` bake.
 
 **Paths are never discovered by the build.** The WAD stack arrives as an argument. `qm` looks up the
-name table next to the *executable* and then the working directory — never `CARGO_MANIFEST_DIR`,
-which bakes the build machine's path into a released binary — and the Lua corpus only where
-`--corpus` / `--workshop-data` / `$MERCS2_WORKSHOP_DATA` name it.
+name table (`crates/mercs2_workshop/data/production_names.json`) walking up from the *executable* and
+then from the working directory — never `CARGO_MANIFEST_DIR`, which bakes the build machine's path
+into a released binary — and the Lua corpus only where `--corpus` / `--workshop-data` /
+`$MERCS2_WORKSHOP_DATA` name it.
 
 **The Code layer cannot name a path into the game.** `native_hook` has no destination field and
 places its `.asi` in `scripts/`; `place_file`'s `dest` is a closed set of names (`game_root`,
@@ -251,7 +293,7 @@ through `add_runtime_dll`) and the loader's own reserved name are refused. `pmc_
 
 **The `jen` / `jennifer` wardrobe split.** The tool prefers and shows `jen`, but the runtime
 `_tOutfits` table is keyed `jennifer`. Every site that turns a `wearer` into a table key routes
-through `manifest::wearer_table_key`, or an outfit appends to a table the game never reads (M0140).
+through `manifest::wearer_table_key`; a wearer that is no hero is M0140.
 
 **Dense foreign-rig characters need `single_group`.** A draw group caps at ~48 distinct bones / 8
 palette ranges, so a dense import is otherwise forced onto the multi-group split, where a foreign-rig
@@ -269,4 +311,6 @@ group with its own retargeted weights, at the cost of per-material textures.
 - [mercs2_formats](mercs2_formats) · [mercs2_luac](mercs2_luac) · [mercs2_audio](mercs2_audio) — the format, Lua-compiler and audio dependencies
 - [wad_simulator](wad_simulator) · [wad_builder](wad_builder) — the WAD-level tooling
 - [mercs2_workshop](mercs2_workshop) — the GUI client that publishes through this format
+- [mercs2_probe](mercs2_probe) — `qm_cycle_gate` and `template_form`, which link qm as a library
 - [Getting-Started](Getting-Started)
+- `docs/modding/manifest_format.md` (parent repo) — the manifest spec every rule links to
