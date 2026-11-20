@@ -20,8 +20,11 @@ The crate never spawns or despawns entities. `tick` stages chosen units (`UnitSp
 ```rust
 use mercs2_population::{PopulationWorld, SimpleSpawner, SpawnerFamily, UnitCatalog, UnitChoice};
 use mercs2_formats::unit_list::{weighting, UnitListEntry};
+use mercs2_core::{glam::Vec3, Time, Transform, World};
 use std::collections::{BTreeMap, BTreeSet};
 
+let mut world = World::new();
+let time = Time::new(60.0);
 let mut pop = PopulationWorld::new();
 // The PopulationList data: list key → entries; the second set names the vehicle units.
 let lists = BTreeMap::from([(0x8000_0100, vec![UnitListEntry { unit: 0x8000_0001, weight: 1 }])]);
@@ -60,7 +63,8 @@ for e in pop.take_retired() { let _ = world.despawn(e); }
 ## Notes / gotchas
 
 - **Two `SpawnerAdjust` types.** The root re-export is `spawner::SpawnerAdjust` (group mask + optional state / list + force-respawn), which `tweak_attached_spawners` applies to the pool. `adjust::SpawnerAdjust` is the separate retail-layout record with per-group masks and values.
-- **`UnitCatalog::new` errors** when a list has more than `MAX_LIST_ENTRIES` (64) entries.
+- **`UnitCatalog::new` errors** when a list has more than `mercs2_formats::unit_list::MAX_LIST_ENTRIES` (64) entries.
+- **`UnitCatalog::check` refuses** a non-zero list that is no `PopulationList` and a weighting above `AUTO_SQUAD_COMPOSITION` (11). List 0 passes: such a spawner spawns nothing until a tweak gives it a list.
 - **`UnitCatalog::pick` returns `None` for nothing-to-spawn cases:** owner 0, list 0, a chosen entry of unit 0, the `MiniBoss*` weightings, and an `ExhaustiveOnce` draw whose key has the top bit set. It **panics** on a choice `check` refuses (unknown list, weighting above 11) — check each spawner's choice when registering it.
 - **Bounds.** `SimpleSpawnerManager::register` refuses the 769th spawner (returns `None`). A family queue past 128 drops the request (counted by `SpawnQueue::dropped()`); the source notes 128 is this crate's bound, not a retail constant (retail's family lists cap active spawners at 200 / 100 / 200 / 64).
 - **The 160² default activation radius is this crate's.** Retail activation is `ActiveRadius²` by `SpawnerRadiusType` (`RuntimeSpawner::in_active_range`); retail's `25600` gates only the post-spawn event.
@@ -73,8 +77,8 @@ for e in pop.take_retired() { let _ = world.despawn(e); }
 
 - **Consumes [mercs2_core](mercs2_core)** — `World`, `Time`, `Transform`, `Entity`, `glam::Vec3`, and `random::Lcg` (the runtime-spawner and adjust draws).
 - **Consumes [mercs2_formats](mercs2_formats)** — `unit_list` (entries, runtime lists, bags, weighting ids), `spawner_record::SpawnerRecord`, and `hash::pandemic_hash_m2` for the component-hash tests.
-- **Consumed by [mercs2_engine](mercs2_engine)** — re-exported as `mercs2_engine::population`; the runtime and script host each hold a `PopulationWorld`, and `PopulationData::load` builds the `UnitCatalog` from the retail `worldentity` `PopulationList` records.
-- **Script-facing lever:** `Ai.TweakAttachedSpawners` / `…InGroup` ([mercs2_script](mercs2_script) `bindings/ai.rs`) call the host's `ai_tweak_spawners`, which builds a `SpawnerAdjust` and calls `tweak_attached_spawners`.
+- **Consumed by [mercs2_engine](mercs2_engine)** — re-exported as `mercs2_engine::population`. `PopulationData::load` builds the `UnitCatalog` from the retail `worldentity` `PopulationList` records; `GameRuntime` holds the `PopulationWorld` the `layers_static` spawners register into (`load_population_spawners`) and ticks it (`tick_population`, realizing each `UnitSpawn` by its template's archetype). The script host holds a second, separate `PopulationWorld`.
+- **Script-facing lever:** `Ai.TweakAttachedSpawners` / `…InGroup` ([mercs2_script](mercs2_script) `bindings/ai.rs`) call the host's `ai_tweak_spawners`, which builds a `SpawnerAdjust` and calls `tweak_attached_spawners` on the **script host's** `PopulationWorld`, not the runtime's — no spawner is registered into the script host's instance.
 - **Resolver seam:** `take_requests()` / `take_retired()` are the entity-mutation boundary. Realized units feed the actors in [mercs2_ai](mercs2_ai).
 
 ## See also
