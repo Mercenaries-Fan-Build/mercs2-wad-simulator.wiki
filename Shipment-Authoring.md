@@ -64,7 +64,7 @@ shipment:
   authors: ["you"]                # optional
   description: "A custom skin for Chris."   # optional
   target: retail                  # retail | reimpl
-  quartermaster: ">=5.0.0"        # optional: the qm versions that can build this (a semver range)
+  quartermaster: ">=7.0.0"        # optional: the qm versions that can build this (a semver range)
   license: MIT                    # optional
   homepage: https://example.org   # optional
   tags: [wardrobe]                # optional
@@ -126,9 +126,9 @@ A top-level list of legacy files this Shipment replaces — typically a mod's ol
 `dest` is one of the [place_file](Kinds-Code-and-Runtime#place_file) destination names (`game_root`,
 `scripts`, `plugins`, `update`, `on_boot`, `on_load`, `on_key`) and `file` a single filename. While any
 of them is still in the game folder (matched case-insensitively), `qm build` refuses and
-`qm preflight` / `qm link` report **M0208**. qm never deletes the file. A Shipment that declares
-`supersedes` needs the game folder to check against, so `qm preflight` then needs `--game` or a
-discoverable install.
+`qm preflight` / `qm link` report **M0208**. qm never deletes the file. The check runs against the
+game folder `--game` names (or the discovered install), the parent of the `data` directory holding
+`vz.wad`.
 
 ### `load`
 
@@ -171,9 +171,9 @@ order breaking ties.
 ### `contributions`
 
 One ordered, internally-tagged list — every entry has a `kind` tag, and cross-kind apply order within
-a Shipment is preserved. The 36 kinds span the Data, Script and Code layers plus `raw`; each is
-indexed, by layer and by goal, on [Contribution-Kinds](Contribution-Kinds). `qm kinds` prints the
-list the installed `qm` reads. A manifest naming a removed kind (`add_ai_squad_template`,
+a Shipment is preserved. The kinds span the Data, Script and Code layers plus `raw`; each is indexed,
+by layer and by goal, on [Contribution-Kinds](Contribution-Kinds). `qm kinds` prints the installed
+`qm`'s `Contribution::ALL_KINDS`. A manifest naming a removed kind (`add_ai_squad_template`,
 `add_schema`) fails to parse with the reason it was removed.
 
 ### Referencing existing assets: names beat hashes, but a hash is legal
@@ -182,7 +182,8 @@ Anywhere a contribution points at an asset the game already ships, you may write
 (`al_veh_boat_destroyer`, hashed for you) or a bare **`0xHHHHHHHH`** hash. Both are legal — the base
 game itself ships hashes, so requiring names would forbid referring to assets the name table does not
 cover. The linter *prefers* names (M0130 offers the name back when it can reverse one, in
-`replace_texture.target`, `edit_state_machine.target`, a `donor`, and `raw.touches`), because a hash
+`replace_texture.target`, `edit_state_machine.target`, a `donor`, `raw.touches`, and the bank, cue,
+wavebank and line of a sound override), because a hash
 is one-way and a manifest full of them cannot be reviewed — but that is a suggestion, not a gate.
 
 Quote a hash in YAML: unquoted, `0x6F84F6A3` is read as an integer and the manifest fails with
@@ -223,16 +224,20 @@ log line, no crash dump. See [mercs2_quartermaster](mercs2_quartermaster) for th
 | `<name>.wad` and `<name>.wad.sha256` | the overlay, when any contribution lowers to WAD content |
 | `<name>.shell-patch.wad` | blocks for the front end (`shell.wad`), e.g. a front-end sound loader |
 | `language_patch/<language>.wad` | blocks for a language's patch WAD, e.g. a `vo_*` bank override |
-| `data/<name>.wad` | the new base WAD of an [add_language](Kinds-Strings-and-Language#add_language) |
+| `data/<name>.wad` | the base WAD an [add_language](Kinds-Strings-and-Language#add_language) adds |
+| `data/<name>-patch.wad` | an `add_level` level, compiled from its `level_asset` rows; it mounts above `data/<name>.wad`, a copy of `vz.wad` the deploy step makes |
 | `scripts/…`, `plugins/…`, … | Code-layer files, at the same relative path they take in the game folder |
+| `DLC/<name>/Data/Audios/<file>` | an `add_level` level's streams, in the level's own folder |
 | `data/shader3.bin`, `data/shader3Low.bin` | the shader stores with this Shipment's edits, from `--original-data` |
 | `<name>.shaders.h` | the registration tables an [add_shader](Kinds-Shaders-and-FX#add_shader) Shipment's ASI hands `m2-sdk.dll` |
 | `placement.json` | always: every output, its size and sha256, and where a deploy step puts it |
 | `build.log` | always: what the build did |
 
 `placement.json` (format 2) gives each output a `destination.kind`: `overlay`, `game_folder`,
-`data_wad`, `language_patch`, `shell_patch`, `stream_copy` or `data_file`. It is written even when
-nothing was produced (`"placements": []`), so "produced nothing" is distinguishable from "never ran".
+`data_wad`, `language_patch`, `shell_patch`, `level_patch`, `stream_copy` or `data_file`. It is
+written even when nothing was produced (`"placements": []`), so "produced nothing" is distinguishable
+from "never ran". The destination kinds and what a deploy step does with each are tabled in
+`docs/modding/manifest_format.md` (parent repo), §`placement.json`.
 
 ## What `qm build` leaves to `qm link`
 
@@ -244,17 +249,23 @@ together, the last mounted copy would silently drop the others' changes:
   `add_script`, `replace_lua`, `add_outfit`, `add_ui`, `activate_layer`, `add_shop_item`, and the
   sound kinds' loaders) is lowered as a declared mutation, and the build links only this Shipment's
   mutations into its copy of the block.
+- **The wardrobe.** `add_outfit` appends no row: the link generates each hero's wardrobe list and the
+  player script's character map from every installed outfit, in load order.
 - **String tables** edited by `edit_stringdb`, `add_stringdb_keys`, `replace_stringdb_text`.
-- **Sound banks** a `replace_sound_cue` targets.
+- **Sound banks** a `replace_sound_cue` targets or a `replace_sound_wave` reaches.
 - **Effects, templates and sprites** — the effects block, the `worldentity`, the `fxdict` and the
   `vfx` atlas.
 - **Shader stores**.
+- **Level patches** — an `add_level` level's `data/<name>-patch.wad`, which the link rebuilds with the
+  set's scripts linked in.
 
 Reconciling those across *all installed Shipments* is `qm link`, run at deploy over the whole set: it
-computes the load plan, refuses the set if the plan is not ok, and writes one link WAD mounted last
-(`zz-quartermaster-link.wad`) whose blocks supersede the per-Shipment copies. You author against
-`qm lint` and `qm build`; the deploy step (Modkit) runs `qm preflight` and `qm link`. See
-[Quartermaster-Workflow](Quartermaster-Workflow#the-deploy-story).
+computes the load plan, refuses the set if the plan is not ok, splices qm's lifecycle hooks onto the
+game's scripts with the loader that loads each `add_script` library at the hook its `load:` names,
+runs the import checks, and writes one link
+WAD mounted last (`zz-quartermaster-link.wad`) whose blocks supersede the per-Shipment copies. You
+author against `qm lint` and `qm build`; the deploy step (Modkit) runs `qm preflight` and `qm link`.
+See [Quartermaster-Workflow](Quartermaster-Workflow#the-deploy-story).
 
 ## Where a Shipment goes to be built for real
 
