@@ -18,8 +18,23 @@ existing one. Their `movie` path is checked by M0110 (missing), M0111 (absolute 
 `SetSwfFile` at it. The build parses the file to check it is a movie — a `.gfx` beginning with `GFX` or
 `CFX` (or the SWF spellings `FWS` / `CWS`) — and then copies it **verbatim**: retail ships 61 compressed
 `CFX` movies and 3 uncompressed `GFX`, so neither is converted to the other. The block carries one
-primary `cfx_pack` row and ships at `blocks\VZ\mod_<hash>.block` in the overlay; the build log lists the
+primary `cfx_pack` row and ships at `blocks\VZ\mod_<hash>.block`; the build log lists the
 movie's version, stage size and tag census.
+
+The block goes where the front end or gameplay can load it, from the WAD retail ships the movie in
+(qm's `data/retail_movies.tsv`):
+
+| retail ships `name` in | the block goes to |
+|---|---|
+| `shell.wad` (`SHELL`, `LTI_precache`) | `shell-patch.wad`, which the front end mounts |
+| `vz.wad` (`pause_menu`, `MINIMAP`, `*_briefing`) | the overlay, which gameplay mounts |
+| both (`loadingscreen`, `GFxFontLib`) | both |
+| neither (a new movie) | the overlay |
+| only `Loading.wad` (`loadingscreen_standalone`, `fonts_*`) | refused: qm writes no patch for it |
+
+The shell patch carries `shell.wad`'s `CSUM` row, so building a `shell.wad` movie needs the game.
+When the installed set has an [add_level](Kinds-World#add_level), `qm link` ships its own edit of
+`SHELL` and refuses an `add_movie` or `add_ui` of `SHELL`.
 
 A movie is self-contained — no donor, no target dimensions — so the lowering reads nothing from the
 game; `qm build` still needs a game stack to run.
