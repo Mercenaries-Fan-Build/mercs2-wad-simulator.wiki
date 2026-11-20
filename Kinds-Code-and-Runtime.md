@@ -59,6 +59,13 @@ your target `Mercenaries2.exe` has there.
 **To depend on someone else's ASI, do not vendor it** — require the Shipment that ships it in
 `load.requires`.
 
+A `touches` entry may name a Lua binding the plugin registers. `qm link` and `qm preflight` read one:
+an [add_outfit](Kinds-Models-and-Textures#add_outfit) with `chatter` applies it through
+`Human.SetChatterSet`, which the PC executable does not register, so a set with such an outfit needs a
+Shipment whose `native_hook` lists `Human.SetChatterSet`, spelled exactly, in `touches`, or it is
+refused (`M0264`). A `touches` entry is an exclusive claim, so one Shipment of the set provides the
+binding and the others require it in `load.requires`.
+
 **Lint:** `M0160` — a `plugin` on a `reimpl` target. `M0161` — neither `plugin` nor `symbol`.
 `M0199` — a guard names an address the hook does not `touch`, or its value is not hex byte pairs
 (errors); once any address is guarded, a touched address left unguarded (warning); with
