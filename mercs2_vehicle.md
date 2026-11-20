@@ -25,6 +25,7 @@ The drive model is decoded from the retail PC exe (`docs/reverse_engineer/vehicl
 | `system` | `pump_car_ring` / `pump_boat_heli_ring` and `drive_step_system` |
 | `tuning` | `VehicleTuning`/`AxleTuning`, the `_CarPhysicsV2` (0x18c / 99 dwords) and `_TankPhysics` (0x78 / 30 dwords) dword → actor-field scatter map, and `tuning::schema` with the recovered schema-default blocks |
 | `lut` | `DonutLut` — the donut/turn sine LUT (`DAT_00cf2900`, 8192 entries, `& 0x1fff`) |
+| `rotor` | `PgRotorBoneController` and the helicopter's rotor speed: `RotorController` (one per `Rotor` record of the template, [mercs2_formats](mercs2_formats)`::rotor::RotorRecord`; builder `FUN_00683D70`, update `0x00638000`) with `update` / `shows` → `RotorShows { blur, blades }`, `record` into `mercs2_formats::orchestrator::NodeEnableRecords`, and `on_controller_event`; `spin_subtree` turns the hub's palette subtree about the hub's local +Y (slot 5 `0x006381F0`; the source marks the order of the turn against the local rotation as unconfirmed); `HeliRotor` (`HelicopterPhysics+0x3C` speed, 0..1) with `step` (applyAction `0x00453760`) and `on_controller_event`; `decay` (`0x00453B30`); `wrap_pi`; constants `BLUR_ON_ABOVE` 0.3, `BLADES_BELOW` 0.9, `SPIN_RATE` 30.0 rad/s, `SPIN_UP_PER_SECOND` 0.25, `ROTOR_KILL_EVENTS` `[0xB4A26AA7, 0x6CCBB80A]` |
 
 ## Usage
 
@@ -63,9 +64,10 @@ drive_step_system(&mut world, phys, &lut, 1.0 / 60.0);           // phys: &dyn P
 ## Seams
 
 - **Consumes [mercs2_core](mercs2_core)** — the `World`/`hecs` ECS substrate, `Transform`, and the `PhysicsQuery` trait: all wheel raycasts land on a `&dyn PhysicsQuery`. `spawn_vehicle` attaches a `mercs2_core::Health` of `DEFAULT_VEHICLE_HEALTH` (600.0) and no `Human` marker, so [mercs2_combat](mercs2_combat)'s hit/blast selectors see vehicles as damageable non-people.
-- **Depends on [mercs2_formats](mercs2_formats)** (workspace), plus `glam` 0.27 and `hecs` 0.10 pinned to the versions `mercs2_core` uses.
+- **Depends on [mercs2_formats](mercs2_formats)** (workspace), plus `glam` 0.27 and `hecs` 0.11 pinned to the versions `mercs2_core` uses.
 - **Lua binding seam** — `lua_surface` holds the engine bodies; the cfunc tables live in [mercs2_script](mercs2_script) (`bindings/vehicle.rs`, table VA `0xB98918`, 40 cfuncs; `bindings/camera.rs`, `0xB9A530`, 7 cfuncs).
 - **Tick ordering (load-bearing):** pump the rings **first**, then run `drive_step_system` — that mirrors where `FUN_00532f80` sits relative to the drive step in the master tick. [mercs2_engine](mercs2_engine) re-exports the crate as `mercs2_engine::vehicle`.
+- **Rotor seam** — `rotor` is reached as `mercs2_vehicle::rotor::…` (not re-exported at the crate root) and is not driven by `drive_step_system`; [mercs2_workshop](mercs2_workshop) and `mercs2_engine`'s `tests/rotor_retail.rs` drive it.
 - **At 0 HP** a vehicle's health pool is empty and nothing in this crate reacts; the wreckage/detach chain is [mercs2_destruction](mercs2_destruction)'s domain.
 
 ## Gotchas
@@ -75,6 +77,8 @@ drive_step_system(&mut world, phys, &lut, 1.0 / 60.0);           // phys: &dyn P
 - **Command IDs are used verbatim** (`cmd::TURN = 0x3483DBF1`, …). They are bit-identical Xbox↔PC and are exactly what the ring compares against; the hash that produced them is unknown.
 - **Wheel raycasts are amortised** (one wheel/frame when slow), mirroring the exe's round-robin scheduler `FUN_0044d9b0`.
 - **`CameraMode::for_class` maps `Jet` to the car chase mode**; `CameraPreset::for_mode` gives `Boat` the car preset.
+- **The rotor blur swap is two strict thresholds with no hysteresis or fade.** Blur discs show above 0.3, blades below 0.9, so between them both show; a NaN speed, the physics actor's kill byte (`+0x15`) or a latched `RotorController::killed` hides both. The latch is set by `ROTOR_KILL_EVENTS` whose node is the hub or an ancestor or descendant of it, and nothing clears it. A blur or blade node the model does not have is skipped.
+- **`HeliRotor::step` reads the previous step's mode and contact timers**: under positive vertical control the speed spins up at 0.25/s (the control value 5.0 sets it outright); with no input it holds in the air and runs down after 0.5 s of ground contact; a lost main rotor (`0xB4A26AA7`) runs it down even under input. Modes 2 and 3 latch a forced run-down; `0x9CC8AF58` sets mode 2, and nothing in the crate sets mode 3 (in the game an object the step looks up by key `0x2001` does).
 - **Canonical space is game space** (left-handed, +Y up, +Z forward) — see the `forward_axis_is_plus_z` test.
 
 ## See also
