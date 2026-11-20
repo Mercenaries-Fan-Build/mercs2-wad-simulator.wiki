@@ -1,7 +1,7 @@
 # Models and Textures
 
 The Data-layer kinds that put meshes, skins, textures and collision into the game: a wardrobe outfit,
-a new model on a donor's rig, a new or replaced texture (including the `vfx` effects atlas), and a
+a model of your own on a donor's rig, an added or replaced texture (including the `vfx` effects atlas), and a
 model's collision swapped in place. For the full list of kinds see
 [Contribution-Kinds](Contribution-Kinds); for where contributions sit in a manifest see
 [Shipment-Authoring](Shipment-Authoring).
@@ -28,14 +28,34 @@ ships at `blocks\VZ\mod_<hash>.block` in the Shipment overlay. The one exception
 - **Without `model`**: nothing is injected and no hash is minted. `name` is a model the game already
   ships, and the contribution adds only the wardrobe row, so the player can wear an existing character.
 
-Both forms produce the same Script half: a `table.insert(_tOutfits.<wearer>, { Name = <slug>, Model =
-<name>, PlayerVisibleName = <display> })` appended to `wifpmcinterior` (`src/link.rs`
-`outfit_row_append`). Rows are only ever appended, never inserted. `qm link` concatenates every
-installed Shipment's appends onto the base script in load order, compiles once, and then appends
-`GetAvailableCostumes()` exactly once, derived from the final list length — the wardrobe offers entry
-*i* only when that count is at least *i*, so outfits from any number of Shipments stay reachable.
-Because the row is linked onto the game's own `wifpmcinterior`, building either form needs the game
-install and the decompiled Lua corpus (`--corpus` / `--workshop-data`).
+Both forms produce the same Script half, which the link generates for the whole installed set
+(`src/outfits.rs`). The wardrobe (`_tOutfits` in `wifpmcinterior`) saves the picked row `i` as the
+costume byte `i - 1`, and the join puts that byte back on through the player script's character map
+(`mrxplayer`), whose entry `k` is the model of row `k + 1`. Both are lists by position, so `qm link`
+reads the level's retail wardrobe and character map from the bytecode it is linking and generates them
+for the set:
+
+- **One list per hero, per level.** The retail rows in retail order, then each installed outfit offered
+  to that hero, in load order (a Shipment's own outfits in manifest order). The character map is
+  regenerated to match and installed with the player script's `SetCharacterMap`, with the retail map's
+  models that no wardrobe row offers after the added ones. The same set gives the same lists on every
+  machine.
+- **Always listed.** An added outfit is listed whatever the unlock count; retail outfits keep their
+  unlock order.
+- **Saves remember which outfit.** A save also records the worn outfit by name (the retail `Name`, or the
+  Shipment and `slug`), and loading it puts the costume byte back where that outfit is in the set's
+  lists; an outfit no longer installed restores as the hero's own model.
+- **Refusals.** `qm link` refuses a `slug` equal to a retail outfit's `Name` for a hero it is offered to,
+  and the same `slug` twice from one Shipment for one hero (`outfits::generate`). Two Shipments may share
+  a slug: a row's identity is its Shipment and slug.
+
+The generated code is spliced onto `wifpmcinterior`, `mrxplayer` and the level's master script, and an
+outfit claims those three scripts (`src/blast.rs`). A `briefing_safe: false` outfit in a level whose
+wardrobe has no `IsCostumeBriefingSafe` (`vz`) also gets a briefing guard spliced onto `mrxbriefing`; in
+a level whose briefing honours `bNoBriefing` (`dlc01`), the row carries the flag and the level's own
+guard acts on it (`src/outfits.rs`). Because the outfit code is linked into `vz.wad`'s
+scripts, building either form needs the game install and the decompiled Lua corpus (`--corpus` /
+`--workshop-data`).
 
 With `model`, the Data half lowers in one of two ways:
 
@@ -50,12 +70,15 @@ With `model`, the Data half lowers in one of two ways:
 
 | field | required | meaning |
 |---|---|---|
-| `name` | yes | Asset identity → `_tOutfits.Model`, what `Player.SetOutfit` receives. With `model`, the name of the new asset; without it, the name of a model the game ships. |
-| `slug` | yes | `_tOutfits.Name`, the unlock/tracking key. The conflict key is `(wearer, slug)`, not `slug` alone — retail reuses `Original` and `ChickenSuit` across all three heroes. |
+| `name` | yes | Asset identity → `_tOutfits.Model`, what `Player.SetOutfit` receives. With `model`, the name of the minted asset; without it, the name of a model the game ships. |
+| `slug` | yes | `_tOutfits.Name`: with the Shipment's name, the outfit's identity in a save. Unique among one Shipment's outfits for a hero, and never a retail outfit's `Name` for a hero it is offered to; two Shipments may share one (retail reuses `Original` and `ChickenSuit` across heroes). |
 | `display` | yes | `_tOutfits.PlayerVisibleName`, the text the wardrobe shows. |
-| `wearer` | yes | Which hero's wardrobe: `mattias`, `chris`, `jen` or `jennifer` (case-insensitive). `jen` and `jennifer` both write to the runtime key `_tOutfits.jennifer`. |
+| `wearer` | yes | The heroes whose wardrobe offers it: one hero (`wearer: mattias`) or a list (`wearer: [chris, jen, mattias]`). Each is `mattias`, `chris`, `jen` or `jennifer` (case-insensitive); `jen` and `jennifer` are one hero, the runtime key `_tOutfits.jennifer`. A list names each hero, so a hero added later is not offered it. |
+| `chatter` | no | The chatter set the hero speaks with while wearing it (`Human.SetChatterSet`), one of qm's `data/chatter_sets.tsv`. Set on the join and on a wardrobe change; changing to an outfit without one gives the hero its own set back. |
+| `levels` | no | The levels whose wardrobes offer it: `vz` or a level a Shipment of the set adds with [add_level](Kinds-World#add_level). Omitted: the main campaign (`vz`) alone. |
+| `briefing_safe` | no, default `true` | `false`: before a briefing cutscene the hero is put back in its own model, and in the outfit again after, as the DLC does for its costumes (`bNoBriefing`). |
 | `model` | no | `src/`-relative model file to inject. Omit to wear a model the game already ships. |
-| `donor` | no | The hero model whose rig and materials are borrowed (read, never written). Omit to auto-pick `pmc_hum_<wearer>` (`pmc_hum_mattias`, `pmc_hum_chris`, `pmc_hum_jen`), which the build checks is in the game. Injection only. |
+| `donor` | no | The hero model whose rig and materials are borrowed (read, never written). Omit to auto-pick `pmc_hum_<wearer>` (`pmc_hum_mattias`, `pmc_hum_chris`, `pmc_hum_jen`) — for a list, the first listed hero's — which the build checks is in the game. Injection only. |
 | `textures` | no | The outfit's own skin, `src/`-relative PNGs; see [Textures](#textures). Needs `retarget:`. Injection only. |
 | `retarget` | no | Cross-rig bone remap; selects the skinned path. See [Retarget](#retarget). Injection only. |
 | `single_group` | no, default `false` | Skinned path only. Put the whole mesh in one donor draw group wearing the source's own retargeted weights, instead of the multi-group split. For a dense foreign rig (50+ bones) that renders unstably on the split; it trades per-material textures for placement stability. With no `textures:`, the glTF's diffuse maps are baked into one atlas `<name>_dm`. |
@@ -74,25 +97,33 @@ With `model`, the Data half lowers in one of two ways:
     diffuse: src/sean/sean_d.png
     normal: src/sean/sean_n.png
 
-# Without a model: a wardrobe row for a model the game already ships.
+# Without a model: a wardrobe row for a model the game already ships, offered to two heroes,
+# kept out of briefings.
 - kind: add_outfit
   name: pmc_hum_mattias_v3
   slug: QmMetalHead
   display: MetalHead
-  wearer: mattias
+  wearer: [mattias, chris]
+  briefing_safe: false
 ```
 
-**Lint:** `M0140` — `wearer` is not a wardrobe hero (the row would land in a table nothing reads).
-`M0130` — `donor` written as a hash the name table can name.
+**Lint:** `M0140` — a listed `wearer` is not a wardrobe hero (the row would land in a table nothing
+reads). `M0141` — `wearer` is an empty list, or names one hero twice (`jen` and `jennifer` are one).
+`M0142` — `chatter` is not a set in qm's `data/chatter_sets.tsv` (`Human.SetChatterSet` takes any name,
+and an unknown one does nothing). `M0143` — `levels` is an empty list or names a level twice. `M0130` —
+`donor` written as a hash the name table can name. In the load plan (`src/compat.rs`): `M0263` — a level
+in `levels` that is neither `vz` nor a level a Shipment of the set adds; `M0264` — a `chatter` outfit
+when no Shipment of the set declares `Human.SetChatterSet` in a `native_hook`'s `touches`, a binding the
+game does not register.
 
-**When:** a new selectable costume — a mesh you built, or an in-game character the player normally
+**When:** an extra selectable costume — a mesh you built, or an in-game character the player normally
 cannot wear.
 
 ---
 
 ## add_model
 
-**Data, additive.** Injects a new mesh under `name` into a copy of a donor model's container — its
+**Data, additive.** Injects a mesh under `name` into a copy of a donor model's container — its
 rig, materials and state machine — without adding a wardrobe row. The model exists as an asset for
 other systems (or Lua) to reference by name.
 
@@ -108,7 +139,11 @@ Like `add_outfit`, `retarget:` selects the skinned path; without it the rigid pa
   the hashes the **host group's** materials name at each slot; every such material must carry the
   textured flag `0x0080`, and the build refuses a host whose materials lack it.
 - **Skinned** (`retarget:`): as for `add_outfit` — every donor material's hash at a slot is repointed
-  onto the supplied map.
+  onto the supplied map. The mesh is split one draw group per source part, and `group` is the first of
+  them: a mesh the split keeps in one group goes into it whole, and one split across several starts in it
+  and continues in the donor's largest other groups. Omit `group` for the largest groups alone.
+
+A `group` the donor does not draw is a build error.
 
 A supplied map that ends up with nothing to repoint onto is a build error, not a texture shipped
 unused. The build also resolves each host group's vertex, shadow and pixel shaders from the retail
@@ -122,7 +157,7 @@ registrations) and refuses a model that does not resolve, under `M0235` / `M0236
 | `name` | yes | Asset identity → `pandemic_hash_m2(name)`. |
 | `model` | yes | `src/`-relative glTF (`.glb` / `.gltf`). |
 | `donor` | yes at build | Model whose container is copied (read, never written). Optional in the schema, refused at build when absent. |
-| `group` | no | Rigid path: the donor draw group that hosts the mesh. Omit for group 0. |
+| `group` | no | The donor draw group (0..=63) that hosts the mesh. Rigid: omit for group 0. Skinned: the first group of the split; omit for the donor's largest groups. |
 | `textures` | no | The model's own skin; see [Textures](#textures). Empty means it wears the donor's materials — right for a prop. |
 | `retarget` | no | Cross-rig remap; selects the skinned path. See [Retarget](#retarget). |
 | `collision` | no, default `donor` | Where the static collision comes from; see [CollisionSource](#collisionsource). Rigid path only. |
@@ -131,7 +166,7 @@ registrations) and refuses a model that does not resolve, under `M0235` / `M0236
 
 | value | meaning |
 |---|---|
-| `donor` | Keep the donor's `PHY2` chunk byte-for-byte: the new prop collides with the donor's shape. Correct when the donor's footprint matches the mesh. |
+| `donor` | Keep the donor's `PHY2` chunk byte-for-byte: the added prop collides with the donor's shape. Correct when the donor's footprint matches the mesh. |
 | `follow_geometry` | Regenerate static collision from this model's own mesh and replace the donor's `PHY2` body with it (the donor's 48-byte `PHY2` prefix is kept, apart from the packfile size). The mesh is split into `WpMeshShape16` shapes of at most 8,000 triangles each, sharing one vertex pool, so every shape's MOPP stays inside its 16-bit jump budget. Only `PHY2` changes; `SEGM`, `INDX`, `HIER` and the render chunks are untouched, because collision binds through the packfile's `WpArray`, not through `SEGM`. The donor must have a `PHY2` chunk. |
 
 The regenerated `PHY2` ships inside the model's own block, so it adds no claim of its own.
@@ -157,7 +192,7 @@ The regenerated `PHY2` ships inside the model's own block, so it adds no claim o
 regenerates static collision, so the setting would be ignored). `M0130` — `donor` written as a hash the
 name table can name.
 
-**When:** a new mesh in the world that is not a wardrobe outfit — a prop, a building piece, a model
+**When:** an added mesh in the world that is not a wardrobe outfit — a prop, a building piece, a model
 your Lua spawns.
 
 ---
@@ -233,7 +268,7 @@ finer LOD rungs; a fully resident replacement stops it streaming. `M0009` — th
 ASET row, so the replacement mints one and every asset that shares the texture gets your version.
 For the atlas, `M0307` measures the sprites' free square against the repaint.
 
-**When:** re-skinning something the game already ships. For a *new* named texture use
+**When:** re-skinning something the game already ships. For a texture under a name of your own use
 [add_texture](#add_texture).
 
 ---
@@ -242,8 +277,8 @@ For the atlas, `M0307` measures the sprites' free square against the repaint.
 
 **Data, same-hash.** Swaps the collision (`PHY2`) chunk of a shipped model and leaves its meshes,
 materials and skeleton as they are. The build reads the target's model container from the game, splices
-the new `PHY2` body over the old one, and ships the whole container under the model's own hash, so every
-entity that uses the model picks up the new collision. Needs the game install; the target must be a
+the supplied `PHY2` body over the retail one, and ships the whole container under the model's own hash,
+so every entity that uses the model picks up the replacement collision. Needs the game install; the target must be a
 model with a `PHY2` chunk.
 
 The file is the `PHY2` body verbatim: the Havok 5.5 packfile plus the trailing collision wrapper when the
@@ -261,7 +296,7 @@ the same model's collision are a hard conflict.
   phy2: src/phy2/merida_bld_plazachurch_empty.phy2
 ```
 
-**When:** changing how a shipped model collides without touching how it looks. For a new prop whose
+**When:** changing how a shipped model collides without touching how it looks. For an added prop whose
 collision should follow its own mesh, use `collision: follow_geometry` on [add_model](#add_model).
 
 ---
