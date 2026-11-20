@@ -53,23 +53,27 @@ seam, not the implementation. `mercs2_physics`'s `StaticCollision` implements
   an ordered overlay/patch stack, resolved last-wins, over the `AssetRegistry`
   block-residency tables whose insert is first-wins), a named-node render graph
   (pass order recovered from `FUN_00466d40`), the Lua host (`script_host`
-  implements `mercs2_script`'s `EngineHost`), and the per-frame simulation tick.
-  It **owns and re-exports every mechanism crate** — `mercs2_engine::physics`,
-  `::anim`, `::audio`, `::combat`, `::decal`, `::faction`, `::player`,
+  implements `mercs2_script`'s `EngineHost`), the per-frame simulation tick, and the
+  front end (`shell`: the scripts `shell.wad` ships, driven over Flash widgets, with
+  the intro and menu movies played by `movie`).
+  It **owns and re-exports the mechanism crates** — `mercs2_engine::physics`,
+  `::anim`, `::audio`, `::combat`, `::decal`, `::faction`, `::gfx`, `::player`,
   `::population`, `::script`, `::vehicle`, `::ai`, plus `::water_sim`
   (`mercs2_water`) and `::widgets` (`mercs2_ui`), named so to avoid the engine's own
-  `water` and `ui` render modules — so a consumer can depend on the engine alone.
+  `water` and `ui` render modules — and `::mesh` (`mercs2_mesh`), so a consumer can
+  depend on the engine alone. Two of its mechanism dependencies are not re-exported:
   `mercs2_destruction` is reached through the engine's `destruction` module, which
-  re-exports its vocabulary. The graph is cycle-free (no mechanism depends back on
-  the engine).
+  re-exports its vocabulary, and [mercs2_bink](mercs2_bink) is used only inside the
+  `movie` module. The graph is cycle-free (no mechanism depends back on the engine).
 - **[mercs2_game](mercs2_game)** — the exe. There is no separate engine binary;
-  the game drives the engine *in-process*. By default it opens on the shell menu
-  (Continue / New Game / Load Game / Quit over the `SaveGames\*.profile` slots), and
-  the chosen save boots the full third-person world; a positional `.profile` path
-  boots that save directly. It holds everything Mercenaries-specific — the three
-  heroes (`hero`), the PMC HQ interior (`pmc`), the shell menu (`menu`), the
-  boot/render path (`world`) — and reaches every subsystem through
-  `mercs2_engine::…`. Its workspace dependencies are `mercs2_engine`,
+  the game drives the engine *in-process*. By default it opens the shipped front end
+  (the engine's `shell`, over the `SaveGames\*.profile` slots); `--dev-menu` opens
+  the native menu instead (Continue / New Game / Load Game / Quit), and the chosen
+  save boots the full third-person world; a positional `.profile` path boots that
+  save directly. It holds everything Mercenaries-specific — the three heroes
+  (`hero`), the PMC HQ interior (`pmc`), the native menu (`menu`), the boot/render
+  path (`world`), the bridge server (`bridge_host`) — and reaches every subsystem
+  through `mercs2_engine::…`. Its workspace dependencies are `mercs2_engine`,
   `mercs2_core`, `mercs2_formats` and `mercs2_bridge`.
 
 ## Lua
@@ -116,7 +120,11 @@ core and formats. They tick over the shared `World`.
 
 Plus [mercs2_mesh](mercs2_mesh) (UCFX container → indexed geometry, depending on
 `mercs2_formats` alone so tools can use it without wgpu/winit; re-exported as
-`mercs2_engine::mesh`). Two more crates follow the carve rule but stand *outside*
+`mercs2_engine::mesh`), and the two movie crates the front end draws with:
+[mercs2_gfx](mercs2_gfx) (the Scaleform GFx movie player — ActionScript VM, stage,
+tessellation, text — depending on `mercs2_formats` alone and owning no GPU state;
+re-exported as `mercs2_engine::gfx`) and [mercs2_bink](mercs2_bink) (the Bink 1
+`BIKi` decoder for `Data\Movies\*.bik`, with no workspace dependencies). Two more crates follow the carve rule but stand *outside*
 the engine graph — no workspace crate depends on them, so the engine neither ticks
 nor re-exports them: [mercs2_jobs](mercs2_jobs) (the Pimp worker-pool / fork-join
 mechanism) and [mercs2_net](mercs2_net) (the Layer-1 replication decision and
@@ -126,16 +134,23 @@ two-player session model).
 
 - **[mercs2_bridge](mercs2_bridge)** — the client and server for the live-REPL
   protocol (`<<<RUN>>>` / `[queued]` / `<<<END>>>` on loopback `127.0.0.1:27050`)
-  that Wally's lua-bridge ASI answers inside the retail game. The client is
-  rate-limited and timeout-bounded. `mercs2_game` serves the same protocol: a
-  worker thread accepts connections and hands each chunk to the main thread, which
-  evaluates it on the engine's Lua VM in `Mercs2Game::update`.
+  that the `lua-bridge` Shipment's ASI answers inside the retail game, plus the
+  client for the Lua debug protocol (`mercs2_formats::lua_debug`) over the same
+  port's WebSocket. The REPL client is rate-limited and timeout-bounded.
+  `mercs2_game` serves the REPL protocol: a worker thread accepts connections and
+  hands each chunk to the main thread, which evaluates it on the engine's Lua VM in
+  `Mercs2Game::update`.
+- **[mercs2_autoplay](mercs2_autoplay)** — runs the shipped Lua headless on the
+  engine's script host against the real `vz.wad` and records every call as NDJSON.
+  It depends on `mercs2_engine`, `mercs2_core` and `mercs2_formats`.
 - **[mercs2_workshop](mercs2_workshop)** — the GUI host: browse, inspect and remix
   the game's assets on the engine's own `Scene` renderer without booting the game
   (pages Inspect · Saves · Driving · Missions · Systems · Shipment · Settings, with
   Live and Log). It depends on the engine directly, on
-  [mercs2_quartermaster](mercs2_quartermaster) for Shipments, and on the bridge for
-  the Live page's reachability probe.
+  [mercs2_quartermaster](mercs2_quartermaster) for Shipments, on the bridge for the
+  Live page's read-only link and the Missions page's debugger, on
+  [loadprobe](loadprobe) for its game-log reader (`live_log`), and on `mercs2_audio`,
+  `mercs2_destruction`, `mercs2_luac`, `mercs2_core` and `mercs2_formats`.
 - **[mercs2_mod_runtime](mercs2_mod_runtime)** — `m2-sdk.dll`, the in-process mod
   runtime for the *retail* game: the one shared layer every Mercenaries 2 ASI
   imports, owning the process-wide state that works only as a single instance
@@ -144,7 +159,9 @@ two-player session model).
   its own Cargo workspace, listed under `exclude` in the main workspace; build it
   from its own directory, where its `rust-toolchain.toml` and `.cargo/config.toml`
   apply. It depends on `mercs2_formats` (the published crate) for the logic behind
-  its INI, Lua-stack, shader-registry and load-ladder handling.
+  its INI, Lua-stack, shader-registry, load-ladder and display-mode handling, and on
+  [mercs2_exemap](mercs2_exemap) (the Lua debugger names engine bindings from the
+  game's own `luaL_Reg` registry and labels the running build).
 
 ## The dependency shape
 
@@ -164,6 +181,8 @@ graph TD
           destruction · decal · ai"]
   ui[mercs2_ui]
   player[mercs2_player]
+  gfx[mercs2_gfx]
+  bink[mercs2_bink]
 
   lp --> fmt
   core --> script
@@ -178,6 +197,9 @@ graph TD
   core --> player
   fmt --> player
   fmt --> mesh
+  fmt --> gfx
+  gfx --> engine
+  bink --> engine
   core --> engine
   fmt --> engine
   mesh --> engine
@@ -203,6 +225,7 @@ themselves never depend on one another.
 - [mercs2_core](mercs2_core) · [mercs2_engine](mercs2_engine) ·
   [mercs2_game](mercs2_game) — the spine, the hub, and the exe
 - [mercs2_formats](mercs2_formats) · [mercs2_mesh](mercs2_mesh) — the decode layer
+- [mercs2_gfx](mercs2_gfx) · [mercs2_bink](mercs2_bink) — the front end's movie players
 - [mercs2_luac](mercs2_luac) · [mercs2_script](mercs2_script) — the one Lua
 - [mercs2_mod_runtime](mercs2_mod_runtime) — the retail game's shared mod runtime
 - [Xbox-to-PC-Porting](Xbox-to-PC-Porting) — the asset pipeline that feeds it
