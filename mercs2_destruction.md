@@ -50,11 +50,11 @@ The engine's `GameplaySystems` collects the intents each tick (`take_destruction
 The one entry point per tick:
 
 ```rust
-let intents = destruction_system(&mut world, &assets, DamageBands::default());
+let intents = destruction_system(&mut world, &assets, DamageBands::default())?;
 // the host drains: CreateObject -> spawn debris, StartEmitter -> start fire FX
 ```
 
-`destruction_system` queries every entity carrying `(&Health, &ModelRef, &mut Destructible)`, delivers the machine's message bands as health falls, keeps the delivered set monotonic, recomputes `chosen` + `node_enable` only when a genuinely new message lands (or on the first run, when `chosen` is empty), and returns the side-effect intents produced this tick. Side effects fire once, on the tick a switch node *enters* a new state. Entities whose model has no state machine are skipped.
+`destruction_system` queries every entity carrying `(&Health, &ModelRef, &mut Destructible)`, delivers the machine's message bands as health falls, keeps the delivered set monotonic, recomputes `chosen` + `node_enable` only when a genuinely new message lands (or on the first run, when `chosen` is empty), and returns the side-effect intents produced this tick. Side effects fire once, on the tick a switch node *enters* a new state. Entities whose model has no state machine are skipped. It returns `Result<Vec<DestructionIntent>, String>`: an error from `machine_node_enable` (a `SetState` chain nested past 64 levels, a malformed `OSMStateParameter`, a record count that does not match the HIER) is returned naming the entity and model.
 
 **The asset seam.** The parsed machine + HIER do not live here — they live in the engine's asset store. The system takes a `&dyn DestructionAssets` so no leaf→leaf edge appears (the same pattern as `mercs2_anim`'s `AnimAssets`):
 
@@ -92,13 +92,13 @@ These only produce bytes (unit-tested on the exact emitted chunks); the caller s
 
 - **`Destructible::delivered` is monotonic — the machine never walks backwards.** `mercs2_formats` also offers `node_states_for_health`, which derives the machine's position from the *current* health fraction — convenient, but it walks the machine backwards when health is restored, so a shed door would reattach. Retail delivers a message once and only moves forward. This crate keeps the delivered set per entity and recomputes only when a new message lands. `the_machine_never_walks_backwards_when_health_is_restored` pins it.
 
-- **The node-enable seed is not ground truth.** `NodeSeed`'s variants are a choice validated against real models; the engine constructor's `memset` sits behind a register alias in the decomp (`model_render_gate_spec.md` §6). Everything downstream inherits that caveat.
+- **The node-enable table is retail's state machine** (`orchestrator::machine_node_enable`, `docs/reverse_engineer/hibernation_grid.md` §2): `InitState`, then each node's chosen state entered directly — the intermediate states a damage path passes through are not replayed.
 
 - **The health→message band thresholds are ours, not the engine's.** Retail posts real damage messages with live HP math that is not recovered. The *states* those messages reach are the engine's own; `DamageBands` makes the approximation explicit and tunable rather than burying a magic number.
 
 - **Intents are recorded, not performed.** A caller that ignores the return value of `destruction_system` gets correct geometry and no effects — no debris, no fire.
 
-- **`CreateObject` carries five arguments; the first is a constant `0x1`.** Measured against retail machines (`mercs2_probe --bin seedcmp`, `SEEDCMP_ARGS=1`), e.g. `ch_veh_tank_ztz98` spawns `[0x1, 0x0, 0x31eb7ea2, 0x37a605ff, 0x243a5276]`. Slot 3 is constant across a model's spawns while the **last** slot varies per spawn, so `template()` returns the last — but which slot is authoritative is **not confirmed**, which is why the raw list is carried and the caller decides. A regression to `args.first()` would resolve every debris template to `1`; a dedicated test guards against exactly that.
+- **`CreateObject` carries five arguments; the first is a constant `0x1`.** Measured against retail machines, e.g. `ch_veh_tank_ztz98` spawns `[0x1, 0x0, 0x31eb7ea2, 0x37a605ff, 0x243a5276]`. Slot 3 is constant across a model's spawns while the **last** slot varies per spawn, so `template()` returns the last — but which slot is authoritative is **not confirmed**, which is why the raw list is carried and the caller decides. A regression to `args.first()` would resolve every debris template to `1`; a dedicated test guards against exactly that.
 
 - **The wreck body is geometry, not a spawn.** A shed *part* becomes a `CreateObject`; the wreck *body* itself is geometry in the container, shown by `DestroyedState` (`vehicle_model_spec.md` §9).
 
