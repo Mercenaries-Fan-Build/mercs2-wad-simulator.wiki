@@ -170,7 +170,9 @@ Shipment's `add_fx` in load order into one effects block and one resident block.
 
 The template must declare exactly one `RedEffectComponent`, and that record's `name` names the
 effect the template starts — an effect the game ships or one this Shipment adds. The effect name,
-the template name and the template's derived key are each a key across the installed set.
+the template name and the template's derived key are each a key across the installed set; the
+template name shares its key space with the templates a
+[level_asset](Kinds-World#level_asset) worldentity row appends.
 
 | field | required | meaning |
 |---|---|---|
