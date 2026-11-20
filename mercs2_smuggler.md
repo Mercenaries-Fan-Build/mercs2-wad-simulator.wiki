@@ -111,7 +111,7 @@ smuggler --source-wad vz.wad --extra-only \
 
 **The patch WAD's block set is the contract, not its block count.** A vehicle swap is never only the model: the spawn-redirect script block and the model are two halves of one feature. Diff the block paths after a rebuild.
 
-**CSUM / cert plumbing is carried, not invented.** The patch WAD carries the source WAD's `CSUM` chunk value and meta and a canned `FFCS_CERT_BLOB`; that logic lives in `mercs2_formats::patch_wad`.
+**The CSUM row: value carried, meta computed.** The patch WAD carries the source WAD's `CSUM` chunk value and a canned `FFCS_CERT_BLOB`. Its CSUM `meta` is not copied from the source: `mercs2_formats::patch_wad::build_patch_wad_multi` sets it to `csum_meta_for(blocks)`, the largest entry count of any block in the patch. The engine sizes its block-entry install ring from the largest `meta` of every mounted WAD, and a block with more entries than that is never installed (`docs/format_reference.md`, CSUM row). [wad_simulator](wad_simulator) checks this before any other pass.
 
 ## See also
 
