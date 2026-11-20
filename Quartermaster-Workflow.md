@@ -220,7 +220,13 @@ What it merges, in the plan's load order:
 - **Shader stores**: every Shipment's shader edits applied to the originals from `--original-data`.
 - **Level patches.** For each level an `add_level` adds, the link reads `vz.wad`'s scripts blocks with
   the level's assets in place of their twins, links the set into those, splices qm's world entry onto
-  the level's own master script, and writes the level's whole patch.
+  the level's own master script, and writes the level's whole patch. Only the `add_shop_item` rows
+  whose `levels` list the level go into it.
+- **The Extras page.** When the set adds a level, the link applies qm's edit
+  (`crates/mercs2_quartermaster/data/shell_extras.tsv`) to the `SHELL` movie read from `shell.wad`,
+  checking the movie read and the movie written by sha256, and ships the result in the shell patch.
+  `qm_shell_modloader` lists every installed level on Extras ▸ Downloadable Content and starts the one
+  picked ([add_level](Kinds-World#add_level)).
 
 Once everything is minted, the import checks run over the compiled DEPS of every piece of Shipment
 Lua — in the front end against `shell.wad`'s scripts. M0209, M0313 and the M0314 error refuse the set
@@ -233,7 +239,7 @@ Outputs in `--out`:
 | file | what it is |
 |---|---|
 | `zz-quartermaster-link.wad` | the link overlay, mounted after every Shipment overlay |
-| `zz-quartermaster-link.shell-patch.wad` | the front end's scripts block with `qm_shell_modloader` and the front-end hooks, and the front end's merged banks |
+| `zz-quartermaster-link.shell-patch.wad` | the front end's scripts block with `qm_shell_modloader` and the front-end hooks, the front end's merged banks, and, when the set adds a level, qm's edited `SHELL` |
 | `language_patch/<language>.wad` | merged `vo_*` banks for a language |
 | `data/<level>-patch.wad` | a level's whole patch, for each level an `add_level` in the set adds |
 | `data/shader3.bin`, `data/shader3Low.bin` | the set's shader stores |
