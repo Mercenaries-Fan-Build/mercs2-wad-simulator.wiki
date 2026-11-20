@@ -1,6 +1,6 @@
 # Animation kinds
 
-The two kinds that ship Havok animation clips: a new clip under a name you choose, and a
+The two kinds that ship Havok animation clips: an added clip under a name you choose, and a
 same-hash replacement of a clip the game ships. Both build the container every retail Havok clip
 uses from three source files. For the full list of kinds see
 [Contribution-Kinds](Contribution-Kinds); for where contributions sit in a manifest see
@@ -34,7 +34,7 @@ category is free text to the container (retail uses `sound`, `sound_surface`, `v
 
 ## add_animation
 
-**Data, additive.** A new `animation` asset (ASET type id 16) under `pandemic_hash_m2(name)`, the
+**Data, additive.** An `animation` asset (ASET type id 16) under `pandemic_hash_m2(name)`, the
 key the engine's animation lookups use. The lowering reads nothing from the game, though `qm build`
 still opens the game stack. A second Shipment adding the same name is a conflict.
 
@@ -55,7 +55,7 @@ still opens the game stack. A second Shipment adding the same name is a conflict
 
 **Lint:** `M0213` — the clip, `trnm` and `events` do not belong together (rules above).
 
-**When:** a clip nothing in the game has. Nothing in retail picks a new clip on its own; your Lua
+**When:** a clip nothing in the game has. Nothing in retail picks an added clip on its own; your Lua
 plays it by name (the `qm-showcase` Shipment plays its added clip with `Human.PlayRawAnimation`).
 
 ---
@@ -63,7 +63,7 @@ plays it by name (the `qm-showcase` Shipment plays its added clip with `Human.Pl
 ## replace_animation
 
 **Data, same-hash.** The same container `add_animation` builds, shipped under the hash of a clip
-the game ships, so every model that looks the clip up by name gets the new data. A second Shipment
+the game ships, so every model that looks the clip up by name gets the replacement data. A second Shipment
 replacing the same clip is a hard conflict, not a load-order question.
 
 `qm build` reads the target out of the game stack, so this kind needs the retail WADs. The target
