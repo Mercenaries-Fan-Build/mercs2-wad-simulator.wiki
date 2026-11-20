@@ -46,6 +46,7 @@
 ### Porting & Extraction
 
 - [dlc_port](dlc_port)
+- [ps3_dlc_crypt](ps3_dlc_crypt)
 - [havok_extract](havok_extract)
 - [destruction_extract](destruction_extract)
 - [securom_unwrap](securom_unwrap)
@@ -55,6 +56,9 @@
 - [loadprobe](loadprobe)
 - [mercs2_probe](mercs2_probe)
 - [mercs2_reassemble](mercs2_reassemble)
+- [mercs2_exemap](mercs2_exemap)
+- [mercs2_autoplay](mercs2_autoplay)
+- [mercs2_profd](mercs2_profd)
 - [anim_patch](anim_patch)
 
 ### Engine — core & hosts
@@ -73,9 +77,11 @@
 - [mercs2_ai](mercs2_ai)
 - [mercs2_anim](mercs2_anim)
 - [mercs2_audio](mercs2_audio)
+- [mercs2_bink](mercs2_bink)
 - [mercs2_combat](mercs2_combat)
 - [mercs2_decal](mercs2_decal)
 - [mercs2_faction](mercs2_faction)
+- [mercs2_gfx](mercs2_gfx)
 - [mercs2_net](mercs2_net)
 - [mercs2_physics](mercs2_physics)
 - [mercs2_player](mercs2_player)
