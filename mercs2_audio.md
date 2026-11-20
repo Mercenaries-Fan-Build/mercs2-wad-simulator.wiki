@@ -64,21 +64,23 @@ eng.stop_sound(cue);
 | `cue_voices` / `cue_instances` / `cue_children` / `cue_is_playing`, `pause_sound`, `stop_sound`, `stop_and_flush_all_sounds` | Inspect and control a started cue. |
 | `set_global_param(hash, value)` | The value a curve over a global parameter reads. |
 | `set_rng_seed(u32)` | Reseed the engine's selection generator (`select::PalRng`) — how a host makes playback repeatable. |
-| categories, master volume, music, banks, VO | `set_category_volume` / `_pitch`, `fade_category_down` / `_up`, `duck_master_volume` / `unduck_master_volume`; `add_music_state`, `add_music_transition`, `bind_music_cue`, `transition_music`; `load_sound_bank`, `load_wave_bank`, `unload_bank`, `bank_is_loaded`; `vo_cue`, `vo_cancel`, `vo_set_cinematic_mode`, … |
+| categories, master volume, music, banks, VO | `set_category_volume` / `_pitch`, `fade_category_down` / `_up`, `duck_master_volume` / `unduck_master_volume`; `add_music_state`, `add_music_transition`, `bind_music_cue`, `transition_music`; `load_sound_bank`, `load_wave_bank`, `load_bank_with_callback(name, BankKind, cb)`, `unload_bank`, `bank_is_loaded`; `vo_cue`, `vo_cancel`, `vo_set_cinematic_mode`, … |
 | `tick(dt)`, `render(frames)`, `render_tick()`, `pump(dt)` | Advance playback and FSMs; mix; feed the device at wall-clock rate. |
 
 ### Encoding a bank — the `encode` module
 
-`encode` builds a bank's three table bodies. It backs the Quartermaster sound kinds: `add_sound` uses `encode_bank`, `replace_sound_cue` uses `retarget_cue`, and WAV input goes through `wav::read_pcm16_wav` — see [Kinds-Audio](Kinds-Audio) for authoring them in a Shipment.
+`encode` builds a bank's three table bodies. It backs the Quartermaster sound kinds: `add_sound` uses `encode_bank`, `replace_sound_cue` uses `retarget_cue`, `replace_sound_wave` uses `retarget_wave` then `recompute_lengths`, and WAV input goes through `wav::read_pcm16_wav` — see [Kinds-Audio](Kinds-Audio) for authoring them in a Shipment.
 
 ```rust
 use mercs2_audio::encode::{encode_bank, BankSpec, CueSpec, Pcm16, UI_PDA_OPEN_CUE, UI_PDA_OPEN_GROUP};
 use mercs2_formats::hash::pandemic_hash_m2 as m2;
 
 let bank = encode_bank(&BankSpec {
-    name: "mod_ui_sounds".into(),
+    name: "mod_ui_sounds".into(),                // for messages
+    hash: m2("mod_ui_sounds"),                   // the bank hash every table carries; a new bank's is m2(name)
     cues: vec![CueSpec {
-        name: "mod_click".into(),                // guid = m2(name), what Sound.CueSound(name) looks up
+        name: "mod_click".into(),                // for messages
+        guid: m2("mod_click"),                   // what Sound.CueSound(name) looks up; a new cue's is m2(name)
         category: "ui".into(),                   // must hash to one of RETAIL_CATEGORIES
         sound_id: m2("mod_click"),
         clip_hash: m2("mod_click"),
@@ -92,17 +94,19 @@ let bank = encode_bank(&BankSpec {
 
 | Item | Purpose |
 |---|---|
-| `encode_bank(&BankSpec)` / `build_tables` | The simple path: cue `i` becomes wave `i`, single-wave group `i` and single-track cue `i`, plus a sounddb entry routing `m2(name)` to it. |
+| `encode_bank(&BankSpec)` / `build_tables` | The simple path: cue `i` becomes wave `i`, single-wave group `i` and single-track cue `i`, plus a sounddb entry routing the cue's `guid` to it. Every table carries `BankSpec::hash`. |
 | `encode_general(&TablesSpec)` / `build_general` | Waves (`WaveSpec`), groups (`GroupSpec`: `GroupHeadParams` + `GroupFormSpec::Single` or `::Multi` with `MultiGroupParams` and weighted waves) and cues (`CueDef`: `CueBodySpec::SingleTrack` or `::MultiTrack(MultiTrackCue)`) authored table by table. |
 | `BankTables` / `EncodedBank` | The three tables as structures (`to_bytes()`), or as serialized bodies plus `bank_hash`. |
-| `retarget_cue(&mut Soundbank, &CueSpec, wavebank, wave_index)` → `Retargeted` | Rewrite cue `m2(spec.name)` of a parsed soundbank to play a new single-wave group appended after the bank's groups, whose wave lives at `wave_index` of the caller's `wavebank`. The cue keeps its guid and index, so the bank's own sounddb still routes to it; every other cue and group stays byte-identical. Returns the cue index, the new group index and the wave record to place. |
+| `retarget_cue(&mut Soundbank, &CueSpec, wavebank, wave_index)` → `Retargeted` | Rewrite cue `spec.guid` of a parsed soundbank to play a new single-wave group appended after the bank's groups, whose wave lives at `wave_index` of the caller's `wavebank`. The cue keeps its guid and index, so the bank's own sounddb still routes to it; every other cue and group stays byte-identical. Returns the cue index, the new group index and the wave record to place. |
+| `retarget_wave(&mut Soundbank, from, to)` | Point every reference of the bank's groups to wave `from` (`(wavebank, index)`) at `to`, keeping each reference's weight and every other wave of its group. Returns the indices of the groups it rewrote; every other byte stays as parsed. |
+| `recompute_lengths(&mut Soundbank, groups, wave)` | Recompute the `+0x0C` length of every cue that reaches one of `groups`, finding wave records with `wave(wavebank, index)`. A cue that also reaches another soundbank's group is refused (`EncodeError::CrossBankCue`). Returns the indices of the cues it set. `cue_groups(&CueBody)` lists the `(soundbank, group)` pairs a cue can play. |
 | `wave_record(what, clip_hash, &Pcm16)` | One embedded PCM16 wave record, checked as the encoder checks waves. |
 | `GroupParams`, `CueParams`, `UI_PDA_OPEN_GROUP`, `UI_PDA_OPEN_CUE` | The group and cue fields a caller declares; the presets are group 70 / cue 57 of retail `ui_hud` (`ui_PDA_Open_01_st`), asserted against `vz.wad`. |
 | `RETAIL_CATEGORIES` (19) / `RETAIL_CATEGORY_NAMES` (14) | The retail `Mercs2Globals` category tree verbatim, and the 14 categories whose names are known: `ambience`, `chatter`, `collision`, `explosion`, `foley`, `music`, `Non_Action_Hijack`, `non_ui`, `sfx`, `source`, `ui`, `vehicle`, `vo`, `weapon`. |
 
 Fields whose meaning is not established are never filled in by the encoder: they are fields of `GroupParams` / `CueParams` (or the ids of `CueSpec`) the caller passes. Derived fields are computed as retail carries them — the sounddb sorted by guid, blobs 16-byte aligned, and each cue's `+0x0C` length by `duration::cue_length_s` (−1 when anything the cue plays loops, otherwise the latest end among its sounds and automation; `tests/retail_banks.rs` checks it bit for bit on 14,818 of the 14,834 cues in `vz.wad` and `English.wad`). Every multi-track entry must name a group of the same bank, since the length needs its waves.
 
-`EncodeError` names what was refused: an empty name, no cues, no waves or groups, a duplicate guid, an unknown category, audio that is not 1 or 2 channels / not a whole number of frames / empty / rate 0, a wave, group or cue index out of range, an empty choice list, a selection mode other than 0–2, a count too large for its field, a serializer refusal, or a length that cannot be computed.
+`EncodeError` names what was refused: an empty name, no cues, no waves or groups, a duplicate guid, an unknown category, audio that is not 1 or 2 channels / not a whole number of frames / empty / rate 0, a wave, group or cue index out of range, an empty choice list, a selection mode other than 0–2, a count too large for its field, a serializer refusal, a length that cannot be computed, or a cue to remeasure that also plays another soundbank's group.
 
 ```rust
 use mercs2_audio::encode::{retarget_cue, CueSpec};
@@ -112,14 +116,15 @@ use mercs2_audio::wave::WavebankFile;
 
 let pcm = read_pcm16_wav(&std::fs::read("pda_open.wav")?)?;
 let mut ui_hud = Soundbank::parse(&game_soundbank_body)?;
-let spec = CueSpec { name: "ui_PDA_Open_01_st".into(), category: "ui".into(), sound_id, clip_hash, pcm, group, cue };
+// guid: the cue to rewrite, as the game's bank carries it
+let spec = CueSpec { name: "ui_PDA_Open_01_st".into(), guid: m2("ui_PDA_Open_01_st"), category: "ui".into(), sound_id, clip_hash, pcm, group, cue };
 let mine = m2("my_waves");
 let r = retarget_cue(&mut ui_hud, &spec, mine, 0)?;
 let wavebank = WavebankFile { bank_hash: mine, stream_name: None, records: vec![r.record] }.to_bytes()?;
 let soundbank = ui_hud.to_bytes()?;
 ```
 
-`wav::read_pcm16_wav` accepts uncompressed 16-bit PCM, mono or stereo, at any rate above zero, and refuses everything else with a `WavError` naming the reason (not RIFF/WAVE, a RIFF size that does not match the file, a truncated chunk, a missing or duplicate `fmt `/`data` chunk, `data` before `fmt `, a format tag other than 1 — `WAVE_FORMAT_EXTENSIBLE` included — a width other than 16 bits, a channel count other than 1 or 2, rate 0, or a data chunk that is empty or ends inside a frame).
+`wav::read_pcm16_wav` accepts uncompressed 16-bit PCM, mono or stereo, at any rate above zero, and refuses everything else with a `WavError` naming the reason (not RIFF/WAVE, a RIFF size that does not match the file, a truncated chunk, a missing or duplicate `fmt `/`data` chunk, `data` before `fmt `, a format tag other than 1 — `WAVE_FORMAT_EXTENSIBLE` included — a width other than 16 bits, a channel count other than 1 or 2, rate 0, or a data chunk that is empty or ends inside a frame). `wav::write_pcm16_wav(&Pcm16)` writes the shape the reader reads — `RIFF`/`WAVE`, a 16-byte PCM `fmt ` chunk and one `data` chunk — and refuses samples whose data chunk does not fit a `u32`.
 
 `route::route(&[SoundDb], &[Soundbank])` lists which cues can play which waves from the tables alone (no decoding), for tools.
 
@@ -139,8 +144,8 @@ let soundbank = ui_hud.to_bytes()?;
 | `filter` | `Biquad`: the kind-9 low-pass filter a wave carries (`FUN_0083f2d0`). |
 | `spatial` | `Listener` / `ListenerSet` (max 4); speaker gains, distance volume, Doppler, start delay as the mix computes them. |
 | `emitter` | `Holder` (position, velocity) and the per-frame emitter update (`FUN_006036C0`). |
-| `categories` / `music` / `banks` / `vo` | Category fades + ref-counted master duck; `MusicStateMachine` (dual-deck crossfade, `FUN_0082d7a0`); `BankManager` (65-slot load state machine, completion callbacks); `VoManager` + `VoPriority` (`Cinematic` > `Briefing` > `Contract` > `Bounties` > `Freeplay`). |
-| `backend` | `NullSink` (headless) and `CpalSink` (feature `device`). |
+| `categories` / `music` / `banks` / `vo` | Category fades + ref-counted master duck; `MusicStateMachine` (dual-deck crossfade, `FUN_0082d7a0`); `BankManager` (65-slot load state machine keyed by bank name and `BankKind`, so a bank's soundbank and wavebank load and complete apart; completion callbacks; `pending()` lists the requested or loading banks, by name and kind); `VoManager` + `VoPriority` (`Cinematic` > `Briefing` > `Contract` > `Bounties` > `Freeplay`). |
+| `backend` | The `AudioSink` trait (`submit`, `clear`, `queued` — samples submitted and still unplayed, 0 for a sink that does not buffer), `NullSink` (headless) and `CpalSink` (feature `device`). |
 | `components` | ECS `AudioListener`, `SoundEmitter`. |
 | `engine` | `AudioEngine`, the facade the `Sound.*` / `VO.*` bindings drive. |
 
@@ -148,7 +153,7 @@ let soundbank = ui_hud.to_bytes()?;
 
 - **Consumes** [mercs2_core](mercs2_core) (`glam::Vec3`, `Time`, `random::Lcg` — the emitter jitter draws from the game's global random state, `DAT_00DFCBAC`) and [mercs2_formats](mercs2_formats) (`hash::pandemic_hash_m2`).
 - **Driven by** [mercs2_engine](mercs2_engine) (re-exported as `mercs2_engine::audio`): `GameScriptHost` owns one shared `AudioEngine` and implements the `Sound.*` / `VO.*` `EngineHost` methods against it — `Sound.CueSound` is `cue_sound_on_object`, returning 0 (Lua `nil`) for an unknown, unresolvable or outranked cue and panicking on an `Automation` / `FilterScan` / `Child` refusal. `GameScriptHost::update_sound_emitters` moves the emitters each fixed step; `asset::ResidentAudio::install` loads the resident banks.
-- **Used by** [mercs2_quartermaster](mercs2_quartermaster) for the sound kinds ([Kinds-Audio](Kinds-Audio)), and by [wad_simulator](wad_simulator)'s headless WAD CLIs (`cue_probe`, `vo_extract`, `wavebank_layout_probe`, …) with `default-features = false`.
+- **Used by** [mercs2_quartermaster](mercs2_quartermaster) for the sound kinds ([Kinds-Audio](Kinds-Audio)), by [mercs2_workshop](mercs2_workshop) (WAV export through `wav::write_pcm16_wav`, preview playback paced by `AudioSink::queued`), and by [wad_simulator](wad_simulator)'s headless WAD CLIs (`cue_probe`, `vo_extract`, `wavebank_layout_probe`, …) with `default-features = false`.
 
 ## Features
 
@@ -172,6 +177,8 @@ let soundbank = ui_hud.to_bytes()?;
 - **`pump()` is a no-op when headless** and caps a stall at 250 ms of catch-up; use `render(frames)` to pull PCM explicitly.
 - **`CpalSink` is a faithful substitute, not a reimplementation**, and `AudioSink` is not `Send` (`cpal::Stream` is `!Send`): drive the engine from one thread. EAX 2–5 reverb has no portable analog — `Sound.SetReverb*` is accepted and stored, not rendered.
 - **The random generator is the engine's** (`select::PalRng`, a `mercs2_core::random::Lcg`); retail seeds it at startup from `QueryPerformanceCounter`.
+- **A streamed wavebank's `.pws` name field is 16 or 32 bytes.** The retail banks carry a 16-byte NUL-padded name at `+0x18` and their records at `+0x10` = 40; the DLC's longer names (`vo_stream_DLCTest.pws`) take 32 bytes and records at 56. `WavebankFile` sizes the field as the first multiple of 16 that holds the name and a NUL (`wave::stream_name_field`), and the parser refuses a records offset that does not match it; `to_bytes` refuses a name of `MAX_STREAM_NAME_FIELD` (32) bytes or more.
+- **An IMA-ADPCM block decodes to 64 frames** (`wave::BLOCK_FRAMES`): the header sample and 63 nibbles. The block's 64th nibble is padding and is dropped.
 - **Streamed `.pws` voices** (`OpenStreamFile` / `CloseStreamFile`) record intent only, and one `MusicStateMachine` models one region; the 9 retail `return 0` stubs (`SetSourceEnterMusic`, `AddFadeCategory`, …) are faithful no-ops.
 
 ## See also
