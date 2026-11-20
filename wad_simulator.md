@@ -10,12 +10,13 @@ An engine-accurate simulator of how the Mercenaries 2 engine consumes a WAD: it 
 
 The structural checks come from the retail executable: each chunk invariant names the handler it was read from (for example the renderable consumer at `0x004a4c40`, which reads each array chunk as `count * record` bytes), and the ASET layout was established against retail `vz.wad`. A "pass" means the data satisfies the checks the simulator models from the engine's own code paths.
 
-Two passes run by default:
+Three stages run by default:
 
-1. **ASET hash-ownership validation.** Confirms every ASET row's `asset_hash` exists in the block that row claims. Rows split into *verified*, *misrouted* (the hash lives in a different block, so the row can be remapped) and *true ghost* (the hash exists in no block at all).
-2. **Engine asset consumption.** Prefetches and decompresses the referenced SGES blocks in parallel (Rayon), parses each UCFX container, dispatches per type (model, texture, animation, material, script, layer/placement, action table, wavebank, soundbank, resident singletons) and aggregates everything into a `SimulateReport`, exportable as JSON.
+1. **Block-entry install ring.** Always runs first; no flag skips it. The engine sizes the ring it installs a streamed block's entries into from the largest FFCS header CSUM `meta` (header `+0x2C`) of every WAD mounted so far, and retries a block with more entries than that ring forever, so its level never starts (`install_ring.rs` module doc; `docs/format_reference.md`, CSUM row). `install_ring::check_install_ring` takes the ring as the largest `meta` among `--wad`, `--base-wad` and every `--base-wad-dir` sibling, then reads each block's entry count from the first word of its decompressed head. Every block past the ring prints `NEVER INSTALLED <block> in <wad>: N entries, more than the ring's M` and sets exit `1`; so does a WAD that cannot be read or has no CSUM row. Without `--base-wad` it prints that the ring is the given WADs' only, since the game also counts its base WADs'.
+2. **ASET hash-ownership validation.** Confirms every ASET row's `asset_hash` exists in the block that row claims. Rows split into *verified*, *misrouted* (the hash lives in a different block, so the row can be remapped) and *true ghost* (the hash exists in no block at all).
+3. **Engine asset consumption.** Prefetches and decompresses the referenced SGES blocks in parallel (Rayon), parses each UCFX container, dispatches per type (model, texture, animation, material, script, layer/placement, action table, wavebank, soundbank, resident singletons) and aggregates everything into a `SimulateReport`, exportable as JSON.
 
-The report separates **fatal** findings from **advisory** ones. Only fatal findings (and a misrouted or true-ghost ASET row) set the exit code, so one command can gate a build or a CI job.
+The report separates **fatal** findings from **advisory** ones. Only fatal findings, an install-ring overflow, and a misrouted or true-ghost ASET row set the exit code, so one command can gate a build or a CI job.
 
 ## Where it fits
 
@@ -65,7 +66,7 @@ cargo run --release -p wad_simulator -- \
   --audio-only
 ```
 
-**Exit code:** `0` when no fatal finding was recorded, `1` otherwise. The ASET pass also sets `1` when it finds a misrouted or true-ghost row, or cannot run.
+**Exit code:** `0` when no fatal finding was recorded, `1` otherwise. The install-ring check sets `1` on a block past the ring or a WAD it cannot read; the ASET pass sets `1` when it finds a misrouted or true-ghost row, or cannot run.
 
 ### Options
 
@@ -73,7 +74,7 @@ cargo run --release -p wad_simulator -- \
 |--------|---------|
 | `--wad` | Primary WAD: the patch, or the single WAD to analyse. Default `output/data/vz-patch.wad` |
 | `--base-wad` | Base game WAD (`vz.wad`) for overlay simulation. Setting it makes unresolved cross-references fatal |
-| `--base-wad-dir` | Game `data/` dir; every non-patch WAD there has its ASET hash set loaded for cross-ref resolution |
+| `--base-wad-dir` | Game `data/` dir; every non-patch WAD there has its ASET hash set loaded for cross-ref resolution, and its CSUM `meta` counted toward the install ring |
 | `--audios-dir` | External streaming audio dir (PC `Data/Audios`); its `.pws` files are audited |
 | `--audio-manifest` | `dlc_audio_manifest.json` for streaming-clip → `.pws` mapping. When omitted, `output/analysis/dlc_audio_manifest.json` is tried; a missing or unparseable manifest leaves the map empty without an error |
 | `--rainbow-table` | `rainbow_table.json`, to annotate unresolved hashes with asset names. A file that fails to load is an error (exit `1`) |
@@ -107,12 +108,13 @@ if let Some(why) = texture::texture_buffer_too_small(info_bytes, body_len, "my_t
 }
 ```
 
-The whole pass is `simulate::run_simulate_with_options` (producing `SimulateReport`), and `simulate::simulate_exit_code(&report)` maps a report to the exit code, the same function the binary uses for its verdict. `names::RainbowTable::load` reads one table; `RainbowTable::load_many` merges several (earlier files win) and names the file that failed to load.
+The whole pass is `simulate::run_simulate_with_options` (producing `SimulateReport`), and `simulate::simulate_exit_code(&report)` maps a report to the exit code, the same function the binary uses for its verdict. `names::RainbowTable::load` reads one table; `RainbowTable::load_many` merges several (earlier files win) and names the file that failed to load. `RainbowTable::load_harvested(path, rejected)` reads a table of names harvested from block bytes, keeping only identifier-shaped names (`mercs2_formats::hash::is_identifier_shaped`) and dropping every `(hash, name)` pair the `rejected` table lists; a rejected entry whose name does not hash to its key is an error. `RainbowTable::merge` adds another table's names for hashes not yet present (existing entries win). `install_ring::check_install_ring(&[&Path])` returns `Result<RingReport, String>`, the `RingReport` being (`ring`, `ring_from`, `blocks`, `overflows: Vec<Overflow { wad, block, entries }>`).
 
 ### Module map
 
 | Module | Owns |
 |--------|------|
+| `install_ring` | The block-entry install-ring check: every block's entry count against the largest CSUM `meta` of the WADs given |
 | `aset_validate` | ASET hash-ownership validation (verified / misrouted / true ghost) |
 | `overlay` | Virtual disk: patch ASET wins over base (last-opened-file-wins) |
 | `blocks` | Parallel SGES decompression + per-block UCFX container parse cache |
@@ -127,9 +129,9 @@ The whole pass is `simulate::run_simulate_with_options` (producing `SimulateRepo
 | `placement` | Layer/ECS_NODE Transform validation + `flgs` vz_state placement records |
 | `action_table` | ActionTable row-count check against the 1024-slot table (see gotchas) |
 | `resident` | Resident singletons (watermap, fxdict) |
-| `audio` | Wavebank + soundbank consumption, IMA ADPCM decode |
-| `pws` | External `.pws` streaming audio audit |
-| `names` | Rainbow-table hash → name resolver (`pandemic_hash_m2`) |
+| `audio` | Wavebank + soundbank consumption, IMA ADPCM decode (a block is 64 frames per channel, the engine's `FUN_0083efd0` / `FUN_0083f110`) |
+| `pws` | External `.pws` streaming audio audit (a clip is whole 36-byte mono or 72-byte stereo IMA blocks from a 16-byte boundary, so the file has no fixed stride) |
+| `names` | Rainbow-table hash → name resolver (`pandemic_hash_m2`), the harvested-name filter and table merge |
 | `progress` | Progress lines, always flushed to stderr |
 
 ### Game-gated tests
@@ -161,7 +163,13 @@ Besides `wad_simulator` itself, the crate ships focused reverse-engineering tool
 | `wavebank_scan` | Find every wavebank (or, with `--type-hash`, other) container in a WAD by walking blocks rather than trusting ASET (`--wad` required) |
 | `wavebank_layout_probe` | Score the candidate wavebank clip-record layouts against every shipped bank |
 
-`aset_export` (without `--rainbow`), `cue_probe`, `sfx_extract`, `sfx_namecrack`, `vo_extract`, `vo_stream_extract` and `wavebank_scan` load their name tables from the nearest `.mercs2-local.toml`: the `rainbow_table` key plus the `data/aset_*` name fragments under the `notes_docs_dir` key. A missing key, or a table in the set that does not load, is an error naming it. A table file without a `pandemic_hash_m2` object is an error.
+`aset_export` (without `--rainbow`), `sfx_extract`, `sfx_namecrack`, `vo_extract`, `vo_stream_extract` and `wavebank_scan` assemble their name tables from three homes:
+
+- the `rainbow_table` key of the nearest `.mercs2-local.toml`;
+- the name fragments committed in the Workshop crate, `crates/mercs2_workshop/data/` (`aset_discovered_names.json` for all six; `aset_expanded_names.json` for `vo_extract` and `vo_stream_extract`; `aset_export` adds `aset_expanded_names.json`, `aset_external_names.json`, `aset_roster_names.json` and `aset_variant_names.json`);
+- `data/aset_block_strings.json` under the `.mercs2-local.toml` `notes_docs_dir` key, read through `RainbowTable::load_harvested` against `crates/mercs2_workshop/data/rejected_names.json`, so only identifier-shaped names that are not rejected are kept.
+
+`cue_probe` loads only the `rainbow_table` key and the unfiltered `data/aset_block_strings.json` under `notes_docs_dir`. A missing key, or a table in the set that does not load, is an error naming it. A table file without a `pandemic_hash_m2` object is an error. `aset_external_mine` and `name_expand` write by default into `crates/mercs2_workshop/data/` (`aset_external_names.json`, `aset_expanded_names.json`). `aset_export` fails on a `--wad` path that is not a file.
 
 ### SFX routing
 
@@ -187,9 +195,9 @@ These are engine traps the simulator models.
 
 - **Streaming textures may point past their block.** 92 retail sub-entries have a `sub_offset` past the end of their decompressed block. All are streaming textures (type 27): the in-WAD block is a small descriptor and `sub_offset` indexes the external texture stream. They are counted as informational.
 
-- **Call `texture_buffer_too_small`; do not reimplement it.** A texture BODY shorter than its dimension-derived mip chain makes the streaming worker over-read and hangs the world load. Retail ships 9,562 legitimately short *streamed* bodies, and the predicate's two gates exist to not flag those.
+- **Call `texture_buffer_too_small`; do not reimplement it.** A fully-resident texture must carry, inline in BODY, the mip chain its claimed mip count (`INFO[6]`) implies. The engine's reader does not check BODY's size, so a shorter one over-reads the block buffer into whatever follows (`texture.rs`, the function's doc). Retail ships 9,562 legitimately short *streamed* bodies, and the predicate's two gates exist to not flag those.
 
-- **The ActionTable check is a row-count heuristic.** For type `0x207359C7` (type_id 11), the `ActionTable` table (`0x6802C321`) is flagged when its INFO row count exceeds 1024. The engine's `FUN_0067cfb0` builds a fixed 1024-slot table (mask `0x3FF`) per **key column**, inserting that column's distinct values, so the livelock at `0x0067D130` needs a single key column with more than 1024 distinct values; a large row count alone does not trigger it. The finding is counted as a structural violation and therefore sets exit `1`; confirm distinct values per key column before treating it as a blocker.
+- **The ActionTable check is a row-count heuristic.** For type `0x207359C7` (type_id 11), the `ActionTable` table (`0x6802C321`) is flagged when its INFO row count exceeds 1024. The engine's `FUN_0067cfb0` builds a fixed 1024-slot table (mask `0x3FF`) per **key column**, inserting that column's distinct values, so the livelock at `0x0067D130` needs a single key column with more than 1024 distinct values; a large row count alone does not trigger it. The finding is counted as a structural violation and therefore sets exit `1`; confirm distinct values per key column before treating it as a blocker. The module header records a live per-call trace of `FUN_0067cfb0` during the dlc01 boot in which no table overflowed (the DLC ActionTable: 1035 rows, two key columns of about 303 distinct values each).
 
 - **Fatal vs advisory drives the exit code.** Fatal: access violations (including a block that fails to decompress), decode errors, `texture_buffer_too_small`, position/vertex/bounds/structural violations, unresolved cross-references (**only** with `--base-wad`), and UCFX issues naming codec `0x05`, codec `0x01`, XMA or a streaming clip. The heuristic `*_advisory`, `needs_investigation` and `dlc_texture_provenance` results are reported but excluded.
 
