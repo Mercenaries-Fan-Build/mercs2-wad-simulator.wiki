@@ -51,6 +51,15 @@ that must already exist.
 | `unlocked` | no | `false` | `true` emits `tUnlockStatus = { <Faction> = 1, … }` for every listed vendor; `false` emits `{}`. Eva's PMC shop does not sell a locked item; the five outpost vendors do. |
 | `behaviour` | support: yes | | The `oSupport` behaviour ([ShopBehaviour](#shopbehaviour)). `qm build` refuses a support item without one. Omit for equipment. |
 | `equipment_type` | equipment: yes | | `fuel_tank` (`knTypeFuelTank`) or `grappling_hook` (`knTypeGrapplingHook`) — the only equipment types the shop inserts. `qm build` refuses an equipment item without one. Omit for support. |
+| `levels` | no | `[vz]` | Where the item is sold: `vz` is the main campaign; any other entry names an installed Shipment's [add_level](Kinds-World#add_level). |
+
+**Levels.** Each level runs its own worldentity, so `behaviour.cargo` and
+`behaviour.delivery_vehicle` must name a template of the worldentity of every listed level: the
+campaign's, with every `level: vz` template, or the custom level's own. A template added with a
+`level: vz` row is in the campaign only. `qm link` refuses the set, naming the item, the level and
+the template, when a listed level's worldentity has no such template, when an entry names no
+installed level, or when `levels` is empty. A novel behaviour (`behaviour.script`) mints its module
+in every level; its row goes into the loader of each listed level.
 
 ### ShopVendor
 
