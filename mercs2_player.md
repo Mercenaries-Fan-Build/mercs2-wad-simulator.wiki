@@ -38,14 +38,14 @@ The one thing to internalise first:
 - **`locomotion`** — `PlayerController` / `LocomotionInput` / `LocomotionClips`, `WALK_SPEED` / `RUN_SPEED`.
 - **`system`** — `player_roster_system` (retail roster passes A and B) and `is_boundary_death_due`.
 
-The `PlayerWorld` facade ties these together (`roster` + one `profile` + the globals: the disguise gate, `cheats`, per-slot `boundaries`, `callbacks`, `net`, the player-start name) and exposes the cfunc-named methods the script host calls. `PlayerWorld::new()` is empty; `PlayerWorld::single_player()` has one joined local player in slot 0. `TeleportCamera` is the only `Player` verb that queues an intent rather than mutating state (`teleport_camera` / `take_camera_teleports`).
+The `PlayerWorld` facade ties these together (`roster` + one `profile` + the globals: the disguise gate, `cheats`, per-slot `boundaries`, `callbacks`, `net`, the player-start name) and exposes the cfunc-named methods the script host calls. `PlayerWorld::new()` is empty; `PlayerWorld::single_player(key)` has one joined local player in slot 0 whose player object is `key`, a runtime key the caller minted. `TeleportCamera` is the only `Player` verb that queues an intent rather than mutating state (`teleport_camera` / `take_camera_teleports`).
 
 ## Usage
 
 ```rust
 use mercs2_player::{possession, CheatFlags, PlayerWorld};
 
-let mut w = PlayerWorld::single_player();          // one joined local player in slot 0
+let mut w = PlayerWorld::single_player(0x4000_0001); // one joined local player in slot 0 (a runtime key)
 possession::attach_to_character(&mut w.roster, 0, 0xC0FFEE, CheatFlags::default());
 
 // Possession is a field on the player, not a component on the character.
@@ -53,7 +53,7 @@ assert_eq!(w.roster.get(0).unwrap().character, 0xC0FFEE);
 
 // The profile is ONE global, shared across the co-op pair.
 w.profile.set_cash(75_000, false);
-w.roster.create(1);                                 // a slot INDEX, not a guid — and idempotent
+w.roster.create(1, || 0x4000_0002);                 // a slot INDEX, not a guid — and idempotent; a new record takes the minted key
 assert_eq!(w.profile.cash, 75_000);                 // no second wallet for a second player
 
 // ...and `SetCash` does not arm the autosave. That is retail's bug, reproduced on purpose.
@@ -71,19 +71,21 @@ Items whose producer or type is not statically recoverable are pinned as named u
 1. **The roster is a scan, not an array** — nothing may assume `records[i].slot == i`.
 2. **Four counts, four different answers** — `ROSTER_CAP` (three compile-time immediates) ≠ `GetMaximumPlayers` (`REPORTED_MAX_PLAYERS`, a global nothing enforces) ≠ `GetMaximumLocalPlayers` (`2.0`) ≠ `GetCurrentLocalPlayers` (**always `1.0`**).
 3. **Four cfuncs take a CHARACTER handle**, not a player handle (`IsBoundaryDeath`, `SetWaitForInGame`, `VehicleDisguise`, `GetVehicleDisguiseState`); typing them as player handles fails *silently*.
-4. **`CreatePlayer`/`DestroyPlayer`/the attach-bind family take a SLOT INDEX**, not a GUID — and `create` is **idempotent and does not join**.
+4. **`CreatePlayer`/`DestroyPlayer`/the attach-bind family take a SLOT INDEX**, not a GUID — and `create` is **idempotent and does not join**. `create(slot, mint)` gives a new record the runtime key `mint` returns; `mint` is not called for an occupied slot or one past the cap.
 5. **Disguise is two mechanisms.** `Set/GetVehicleDisguise` read/write a *global* gate byte (`[0x01176106]`, `DISGUISE_GATE_VA`) and do no lookup; `VehicleDisguise`/`GetVehicleDisguiseState` are *per-player* and keyed by a character GUID. Conflating them is the documented trap.
 6. **Boundary mutation is server-authoritative** — when `PlayerWorld::net` is `NetAuthority::Client`, `Add/Remove/RemoveAllBoundary` push `false` and do nothing. Single-player (`NetAuthority::Standalone`, the default) is *not* a client.
 7. **A failed handle lookup returns nil and does not raise** — shipped Lua relies on `if Player.X(u) then`, so erroring on a bad handle breaks working scripts.
 8. **`Object.IsPlayerControlled` answers with a handle, not a bool** — `player_for_controlled_object` returns the controlling player's GUID (or `0` → nil), because shipped Lua feeds the result straight into `Player.SetInputEnabled`.
 9. **`locomotion` is a declared stand-in.** Retail is `hkpCharacterProxy` + the 5-state `hkpCharacterContext`; every constant in `PlayerController` is gameplay-derived from human scale, not read from the exe.
+10. **`PlayerController` has no fixed clip hashes.** `PlayerController::clips` (`LocomotionClips { idle, walk, run }`) is resolved per character and equipment by the host when the avatar loads; it starts `None`, and `update` panics on a controller with an entity and no clips.
+11. **`ANY_CHARACTER_SENTINEL` (`0xF0000000`) sits outside the runtime key class** (`mercs2_core::RUNTIME_KEY_BASE`, `0x40000000`), so no minted key can shadow it; a compile-time assertion holds the two apart.
 
 ## Seams
 
 - **Depends on [mercs2_core](mercs2_core) + [mercs2_formats](mercs2_formats) only** — never another leaf crate. The two edges that would otherwise be needed cross through `mercs2_core` traits and a push-in method instead.
 - **`mercs2_core::LocomotionQuery`** — how `PlayerController` reads the world (collision, terrain heightfield, watermap), so a Havok-faithful [mercs2_physics](mercs2_physics) controller can replace it behind the same seam. The engine's implementation runs over the `mercs2_physics::broadphase` functions.
 - **`PlayerWorld::set_control_source`** — the push-in seam for the seat/ride path: the seat side pushes a `SeatLink` GUID in on enter and `0` on exit rather than this crate depending on [mercs2_vehicle](mercs2_vehicle) (the carve rule forbids that edge). The `Player.ClaimSeat` / `Player.UnClaimSeat` bindings call it.
-- **`PlayerWorld` facade** — owned by the [mercs2_engine](mercs2_engine) script host (Lua is its primary driver), which boots it as `PlayerWorld::single_player()` with the hero possessed, and resolves `ANY_CHARACTER_SENTINEL` to a concrete character. The [mercs2_script](mercs2_script) `Player` binding namespace installs all 107 `Player.*` cfuncs against it through the `EngineHost::player_world()` seam; method names track their cfunc so the mapping is mechanical.
+- **`PlayerWorld` facade** — owned by the [mercs2_engine](mercs2_engine) script host (Lua is its primary driver), which boots it as `PlayerWorld::single_player(player_key)` with the hero possessed, and resolves `ANY_CHARACTER_SENTINEL` to a concrete character. The [mercs2_script](mercs2_script) `Player` binding namespace installs all 107 `Player.*` cfuncs against it through the `EngineHost::player_world()` seam; method names track their cfunc so the mapping is mechanical.
 - **`CallbackRegistry`** — this side holds only opaque `CallbackId`s; the binding layer retains the actual Lua functions and dispatches fires.
 - **`player_roster_system`** — the tick entry point the engine's gameplay systems call each frame. It takes a `resolve` closure (character GUID → entity) because the GUID map belongs to the caller, and returns how many players are due for boundary death.
 - **Re-exported** by [mercs2_engine](mercs2_engine) as `mercs2_engine::player`; [mercs2_game](mercs2_game) drives `mercs2_engine::player::PlayerController` for the on-foot hero.
