@@ -47,7 +47,7 @@ that must already exist.
 | `type` | no | `Supply` is emitted | `sType`, support catalog ([ShopItemType](#shopitemtype)). The store's icon map and the reward markup key on it. |
 | `cash_cost` | no | `0` | `nCashCost` (support) / `nCost` (equipment). |
 | `fuel_cost` | no | `0` | `nFuelCost`, support only. |
-| `max_stock` | no | `99` | `nMaxStock`, support only. |
+| `max_stock` | no | `99` | `nMaxStock`, support only. `mrxsupportdata.Init` sets `nMaxStock` to `_kMaxStock` (99) on every row present when it runs that has both an `oSupport` and an `nMaxStock`, which an appended row is; a `behaviour.script` row, inserted later, keeps `max_stock` clamped to 99. |
 | `unlocked` | no | `false` | `true` emits `tUnlockStatus = { <Faction> = 1, … }` for every listed vendor; `false` emits `{}`. Eva's PMC shop does not sell a locked item; the five outpost vendors do. |
 | `behaviour` | support: yes | | The `oSupport` behaviour ([ShopBehaviour](#shopbehaviour)). `qm build` refuses a support item without one. Omit for equipment. |
 | `equipment_type` | equipment: yes | | `fuel_tank` (`knTypeFuelTank`) or `grappling_hook` (`knTypeGrapplingHook`) — the only equipment types the shop inserts. `qm build` refuses an equipment item without one. Omit for support. |
@@ -86,10 +86,19 @@ nil icon and no reward markup.
 
 With `script`, the item takes another route: the linker mints the source as a new `scripts_vz`
 script named `module`, and the catalog and reward rows are not appended to the catalog scripts but
-baked into the Quartermaster-owned loader `qm_modloader`, which `import`s the module after the
-world has loaded (a load-time append would run `module:Create()` while the new global is still
-`nil`). That loader is reached by the trampoline on `wifpmcinterior`'s `_OnEnter` — entering the
-PMC interior — so the row joins the catalog then. The baked row clamps `nMaxStock` to 99.
+baked into the Quartermaster-owned loader `qm_modloader` (a load-time append would run
+`module:Create()` while the new global is still `nil`). `qm_modloader` imports the module, and at
+qm's `world.begin` hook — when player-visible gameplay first starts in a world — inserts the rows
+under the Shipment that declared them, once per Lua VM: it builds the `oSupport`, calls
+`SetSupportName(<id>)`, writes the `tSupportData` row with `nMaxStock` clamped to 99, applies the
+item's saved unlock status and stock, writes one reward row per vendor and clears
+`MrxRewardData.gtAllSupport`, the per-faction list cache. The item is at every vendor in `shops`
+from then; Lua that reads the catalog during the world load does not see it (M0310). An error in
+the registration stops the game with a message naming the Shipment.
+
+The novel module is a script name the Shipment mints: two Shipments minting one module, or one
+minting it and another an `add_script` of that name, conflict. Items of one Shipment that name the
+same `module` and `script` mint it once.
 
 ```yaml
 # A support item at Eva's shop and the Guerrilla vendor.
@@ -103,7 +112,6 @@ PMC interior — so the row joins the catalog then. The baked row clamps `nMaxSt
   type: supply
   cash_cost: 5000
   fuel_cost: 40
-  max_stock: 10
   unlocked: true
   behaviour:
     module: mrxcratedelivery
@@ -121,8 +129,12 @@ PMC interior — so the row joins the catalog then. The baked row clamps `nMaxSt
   unlocked: true
 ```
 
-**Lint:** none of its own; the build refuses a support item without `behaviour`, an equipment item
-without `equipment_type`, and a `behaviour.script` on an equipment item.
+**Lint:** for a `behaviour.script` item: `M0310` (warning) — its rows exist from `world.begin`, not
+during the world load; `M0197` (error) — `module` is `qm_modloader`, `qm_shell_modloader`, or the
+name of an `add_script` of the Shipment, and, with the game, the name of a script row of `vz.wad` or
+of a game WAD beside it (`shell.wad`, `Loading.wad`, the language WADs). The build refuses a support
+item without `behaviour`, an equipment item without `equipment_type`, and a `behaviour.script` on an
+equipment item.
 
 **When:** selling something new — a supply drop, a vehicle delivery, a fuel tank or grapple — at
 one or more shops.
