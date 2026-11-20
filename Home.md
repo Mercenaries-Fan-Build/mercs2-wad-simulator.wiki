@@ -65,15 +65,20 @@ Lua runs on one VM shared across the whole workspace
 ([mercs2_luac](mercs2_luac) is the compiler/VM; [mercs2_script](mercs2_script) is
 the host binding layer). The gameplay subsystems — AI, animation, audio, combat,
 physics, vehicles, population, and the rest — are separate mechanism crates the
-engine owns and re-exports.
+engine owns and re-exports. The front end plays the shipped Flash and Bink movies
+through [mercs2_gfx](mercs2_gfx) and [mercs2_bink](mercs2_bink).
 
 - **[Architecture](Architecture)** — the crate map, the dependency shape, and
   the seams between subsystems.
 
 For getting under a running or crashed game there are the diagnostics:
 [loadprobe](loadprobe) (how far a load got, from `pmc_blackbox.log`),
-[mercs2_probe](mercs2_probe) (a headless investigation toolkit), and
-[mercs2_reassemble](mercs2_reassemble) (corpus join / decompilation reports).
+[mercs2_probe](mercs2_probe) (a headless investigation toolkit),
+[mercs2_reassemble](mercs2_reassemble) (corpus join / decompilation reports),
+[mercs2_exemap](mercs2_exemap) (the map of every analysed executable image and the
+`exemap` CLI over it), [mercs2_autoplay](mercs2_autoplay) (the shipped Lua run
+headless on the engine's script host, every call recorded), and
+[mercs2_profd](mercs2_profd) (the profiler capture service).
 
 ## Formats & porting
 
@@ -85,7 +90,8 @@ lifts assets off the Xbox 360 disc onto the PC:
 
 - **[Xbox-to-PC-Porting](Xbox-to-PC-Porting)** — the big-endian → little-endian
   problem and the tools that solve it ([ucfx_byteswap](ucfx_byteswap),
-  [dlc_port](dlc_port)), the content extractors ([havok_extract](havok_extract),
+  [dlc_port](dlc_port), and [ps3_dlc_crypt](ps3_dlc_crypt) for PS3 packages),
+  the content extractors ([havok_extract](havok_extract),
   [destruction_extract](destruction_extract)), and the executable normalizer
   ([securom_unwrap](securom_unwrap)).
 
